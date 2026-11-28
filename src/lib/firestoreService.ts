@@ -13,7 +13,7 @@ import {
   writeBatch,
   Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType, OWNER_EMAIL } from './firebase';
+import { auth, db, handleFirestoreError, isQuotaExhaustedError, OperationType, OWNER_EMAIL } from './firebase';
 import { deleteCloudFileRecord, extractCloudFileId } from './cloudFileStorage';
 import {
   AcademicYear,
@@ -88,16 +88,17 @@ export async function syncUserOnSignIn(params: {
     }
 
     const privateSnap = await getDoc(privateRef);
+    const trimmedEmail = params.email.slice(0, 254);
     if (!privateSnap.exists()) {
       await setDoc(privateRef, {
         uid: params.uid,
-        email: params.email.slice(0, 254),
+        email: trimmedEmail,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-    } else {
+    } else if (privateSnap.data()?.email !== trimmedEmail) {
       await updateDoc(privateRef, {
-        email: params.email.slice(0, 254),
+        email: trimmedEmail,
         updatedAt: serverTimestamp(),
       });
     }
@@ -115,6 +116,17 @@ export async function syncUserOnSignIn(params: {
 
     return nowProfile;
   } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      console.warn('Firestore daily write quota exceeded during sign-in sync; continuing with local profile.');
+      return {
+        uid: params.uid,
+        displayName: params.displayName || 'Student',
+        role: isOwnerUser ? 'owner' : 'student',
+        preferredCurriculum: 'kerala_scert',
+        preferredClass: 8,
+        language: 'en',
+      };
+    }
     handleFirestoreError(error, OperationType.WRITE, `users/${params.uid}`);
   }
 }
@@ -130,6 +142,10 @@ export async function updateUserPreferences(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      console.warn('Firestore daily write quota exceeded; preference kept locally for this session.');
+      return;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -197,6 +213,10 @@ export async function seedCurriculumToFirestoreIfNeeded(): Promise<{ seededCount
     }
     return { seededCount: count };
   } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      console.warn('Firestore daily write quota exceeded during seed check; using local seed fallback.');
+      return { seededCount: 0 };
+    }
     handleFirestoreError(error, OperationType.WRITE, 'curricula/seed');
   }
 }
@@ -222,6 +242,9 @@ export async function cleanupPlaceholderChapters(): Promise<number> {
     }
     return toDelete.length;
   } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      return 0;
+    }
     handleFirestoreError(error, OperationType.DELETE, 'chapters/cleanup');
   }
 }
@@ -482,6 +505,10 @@ export async function logUploadAction(entry: Omit<UploadHistoryLog, 'id' | 'crea
       createdAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      console.warn('Firestore daily write quota exceeded; skipping upload history log.');
+      return;
+    }
     handleFirestoreError(error, OperationType.CREATE, `uploadHistory/${id}`);
   }
 }
@@ -1027,6 +1054,10 @@ export async function upsertStudentProgress(
       await updateDoc(ref, updatePayload);
     }
   } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      console.warn('Firestore daily write quota exceeded; skipping progress sync.');
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

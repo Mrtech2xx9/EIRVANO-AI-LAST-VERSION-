@@ -1,5 +1,5 @@
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { auth, googleProvider } from './firebase';
+import { auth } from './firebase';
 
 let cachedDriveAccessToken: string | null = null;
 
@@ -16,7 +16,10 @@ export function hasDriveAuthorization(): boolean {
 }
 
 export async function requestDriveAuthorization(): Promise<string> {
-  const result = await signInWithPopup(auth, googleProvider);
+  const driveProvider = new GoogleAuthProvider();
+  driveProvider.addScope('https://www.googleapis.com/auth/drive.file');
+  driveProvider.setCustomParameters({ prompt: 'select_account' });
+  const result = await signInWithPopup(auth, driveProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const token = credential?.accessToken;
   if (!token) {
@@ -111,8 +114,8 @@ export async function uploadLargeVideoToGoogleDrive({
   // 1. Initiate Resumable Upload session
   const metadata = {
     name: title || file.name,
-    mimeType: file.type || 'video/mp4',
-    description: description || 'Smart Study Hub Video Lecture Class',
+    mimeType: file.type || 'application/octet-stream',
+    description: description || 'EIRVANO AI Study Material',
   };
 
   const initRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable', {
@@ -120,7 +123,7 @@ export async function uploadLargeVideoToGoogleDrive({
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json; charset=UTF-8',
-      'X-Upload-Content-Type': file.type || 'video/mp4',
+      'X-Upload-Content-Type': file.type || 'application/octet-stream',
       'X-Upload-Content-Length': String(file.size),
     },
     body: JSON.stringify(metadata),

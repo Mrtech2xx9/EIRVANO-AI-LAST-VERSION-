@@ -243,8 +243,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setSelectedClassState(profile.preferredClass || 8);
 
           if (currentUser.emailVerified && currentUser.email.toLowerCase() === OWNER_EMAIL.toLowerCase()) {
-            await seedCurriculumToFirestoreIfNeeded();
-            await cleanupPlaceholderChapters();
+            const alreadySynced =
+              typeof window !== 'undefined' &&
+              window.sessionStorage.getItem('eirvano_startup_sync_done') === '1';
+            if (!alreadySynced) {
+              if (typeof window !== 'undefined') {
+                window.sessionStorage.setItem('eirvano_startup_sync_done', '1');
+              }
+              await seedCurriculumToFirestoreIfNeeded();
+              await cleanupPlaceholderChapters();
+            }
           }
         } catch (err) {
           console.error('Failed to sync profile:', err);

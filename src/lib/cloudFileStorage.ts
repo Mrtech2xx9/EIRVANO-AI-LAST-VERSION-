@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export const CLOUD_FILE_PREFIX = 'cloudfile://';
-export const MAX_DIRECT_CLOUD_UPLOAD_BYTES = 45 * 1024 * 1024; // 45 MB
+export const MAX_DIRECT_CLOUD_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB safe ceiling for free-tier Firestore daily write units
 export const CHUNK_BYTE_SIZE = 512 * 1024; // 512 KB raw binary -> ~699 KB Base64 (< 1 MB Firestore limit)
 
 export interface CloudFileMetadata {
@@ -100,7 +100,7 @@ export async function uploadFileToFirestoreCloud(
   if (file.size > MAX_DIRECT_CLOUD_UPLOAD_BYTES) {
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
     throw new Error(
-      `"${file.name}" is ${sizeMb} MB, which exceeds the 45 MB direct cloud upload limit. Compress the file or paste a YouTube / Google Drive link so it remains permanently accessible to everyone.`
+      `"${file.name}" is ${sizeMb} MB, which exceeds the 10 MB direct database upload limit. For larger videos or PDFs, use YouTube or Google Drive links (uses virtually 0 database quota) or connect Google Drive.`
     );
   }
 
@@ -123,6 +123,12 @@ export async function uploadFileToFirestoreCloud(
       createdAt: serverTimestamp(),
     });
   } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('resource-exhausted') || msg.includes('Quota')) {
+      throw new Error(
+        'Quota exceeded: Daily free Firestore write limit reached. It resets tomorrow; meanwhile use YouTube or Google Drive links for uploads.'
+      );
+    }
     handleFirestoreError(error, OperationType.CREATE, `cloudFiles/${fileId}`);
   }
 
@@ -156,6 +162,12 @@ export async function uploadFileToFirestoreCloud(
             createdAt: serverTimestamp(),
           });
         } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          if (msg.includes('resource-exhausted') || msg.includes('Quota')) {
+            throw new Error(
+              'Quota exceeded: Daily free Firestore write limit reached. It resets tomorrow; meanwhile use YouTube or Google Drive links.'
+            );
+          }
           handleFirestoreError(error, OperationType.CREATE, `cloudFiles/${fileId}/chunks/${chunkId}`);
         }
 

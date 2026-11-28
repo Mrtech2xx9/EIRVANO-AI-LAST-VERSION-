@@ -290,6 +290,9 @@ export function OwnerPanelView() {
   const [bulkLinkPreview, setBulkLinkPreview] = useState<
     Array<{ id: string; title: string; url: string; durationMin: number; materialType: MaterialType }>
   >([]);
+  const [bulkChapterAssignMode, setBulkChapterAssignMode] = useState<'sequential_chapters' | 'same_chapter'>(
+    'sequential_chapters'
+  );
   const [savingBulkLinks, setSavingBulkLinks] = useState(false);
   const [savingBulkPending, setSavingBulkPending] = useState(false);
 
@@ -371,7 +374,10 @@ export function OwnerPanelView() {
   }, [uploadSubjects, targetSubjectId]);
 
   const uploadChapters = useMemo(
-    () => chapters.filter((c) => c.subjectId === targetSubjectId),
+    () =>
+      chapters
+        .filter((c) => c.subjectId === targetSubjectId)
+        .sort((a, b) => (a.chapterNumber ?? a.order ?? 0) - (b.chapterNumber ?? b.order ?? 0)),
     [chapters, targetSubjectId]
   );
   useEffect(() => {
@@ -381,6 +387,67 @@ export function OwnerPanelView() {
       setTargetChapterId('');
     }
   }, [uploadChapters, targetChapterId]);
+
+  const previewChapterTargetForIndex = (
+    idx: number,
+    subjectId: string,
+    startChapterId: string,
+    mode: 'sequential_chapters' | 'same_chapter'
+  ): { chapterNumber: number; name: string; isNew: boolean; existing?: Chapter } => {
+    const subChaps = chapters
+      .filter((c) => c.subjectId === subjectId)
+      .sort((a, b) => (a.chapterNumber ?? a.order ?? 0) - (b.chapterNumber ?? b.order ?? 0));
+    if (mode === 'same_chapter') {
+      const selected = subChaps.find((c) => c.id === startChapterId) || subChaps[0];
+      if (selected) {
+        return { chapterNumber: selected.chapterNumber, name: selected.name, isNew: false, existing: selected };
+      }
+      return { chapterNumber: 1, name: 'Chapter 1', isNew: true };
+    }
+    const startIdx = startChapterId ? Math.max(0, subChaps.findIndex((c) => c.id === startChapterId)) : 0;
+    const targetIdx = startIdx + idx;
+    if (targetIdx < subChaps.length) {
+      const ch = subChaps[targetIdx];
+      return { chapterNumber: ch.chapterNumber, name: ch.name, isNew: false, existing: ch };
+    }
+    const maxNum = subChaps.reduce((m, c) => Math.max(m, c.chapterNumber || 0), 0);
+    const overflow = targetIdx - subChaps.length + 1;
+    const chapNum = Math.min(100, maxNum + overflow);
+    return { chapterNumber: chapNum, name: `Chapter ${chapNum}`, isNew: true };
+  };
+
+  const ensureChapterForIndex = async (
+    idx: number,
+    subjectId: string,
+    curriculumId: CurriculumId,
+    classNumber: number,
+    startChapterId: string,
+    mode: 'sequential_chapters' | 'same_chapter',
+    createdCache: Map<number, Chapter>
+  ): Promise<Chapter> => {
+    const plan = previewChapterTargetForIndex(idx, subjectId, startChapterId, mode);
+    if (plan.existing) return plan.existing;
+    const cached = createdCache.get(plan.chapterNumber);
+    if (cached) return cached;
+
+    const existingSubChaps = chapters.filter((c) => c.subjectId === subjectId);
+    const currentMaxOrder = existingSubChaps.reduce((m, c) => Math.max(m, c.order || 0), 0);
+    const newChapter: Chapter = {
+      id: makeSafeId(`${subjectId}_ch${plan.chapterNumber}_${Date.now()}_${idx}`),
+      curriculumId,
+      academicYear: targetYear,
+      classNumber,
+      subjectId,
+      chapterNumber: plan.chapterNumber,
+      name: plan.name,
+      order: Math.min(200, currentMaxOrder + createdCache.size + 1),
+      verificationStatus: 'verified',
+      isPublic: true,
+    };
+    await saveChapterRecord(newChapter, true);
+    createdCache.set(plan.chapterNumber, newChapter);
+    return newChapter;
+  };
 
   // Keep Subject/Chapter manager board+class synced cleanly
   const currSubjects = useMemo(
@@ -587,6 +654,9 @@ export function OwnerPanelView() {
   const qpCount = materials.filter((m) => m.materialType === 'question_paper' || m.materialType === 'model_paper').length;
   const draftCount = materials.filter((m) => m.status === 'draft').length;
   const publishedCount = materials.filter((m) => m.status === 'published').length;
+  const driveStorageBytes = materials
+    .filter((m) => m.sourceType === 'google_drive')
+    .reduce((sum, m) => sum + (m.fileSizeBytes || 0), 0);
 
   const subjectMap = new Map(subjects.map((s) => [s.id, s]));
   const chapterMap = new Map(chapters.map((c) => [c.id, c]));
@@ -639,8 +709,8 @@ export function OwnerPanelView() {
           sourceType: SourceType;
         };
 
-        if (isVideo && file.size > MAX_DIRECT_CLOUD_UPLOAD_BYTES) {
-          // Large video (> 45 MB, up to 1 GB+): Upload directly to Google Drive via Resumable Upload
+        if (file.size > MAX_DIRECT_CLOUD_UPLOAD_BYTES) {
+          // Large file (> 10 MB): Upload directly to Google Drive via Resumable Upload
           const driveRes = await uploadLargeVideoToGoogleDrive({
             file,
             title: file.name.replace(/\.[^.]+$/, ''),
@@ -741,11 +811,18 @@ export function OwnerPanelView() {
           chapters.find((c) => c.id === targetChapterId) ||
           chapters.find((c) => c.subjectId === (matchingSub?.id || ''));
 
+        const isSequentialBulk = selectedFiles.length > 1 && bulkChapterAssignMode === 'sequential_chapters' && Boolean(targetSubjectId);
+        const sequentialPlan = isSequentialBulk
+          ? previewChapterTargetForIndex(i, targetSubjectId, targetChapterId, 'sequential_chapters')
+          : null;
+
         let mismatchWarning: string | null = null;
-        if (targetChapterId && matchingChap && matchingChap.id !== targetChapterId) {
-          mismatchWarning = `Detected chapter ("${matchingChap.name}") differs from your selected chapter. Verify before saving.`;
-        } else if (det.classNumber && det.classNumber !== targetClass) {
-          mismatchWarning = `Detected Class ${det.classNumber} differs from your selected Class ${targetClass}. Verify before saving.`;
+        if (!isSequentialBulk) {
+          if (targetChapterId && matchingChap && matchingChap.id !== targetChapterId) {
+            mismatchWarning = `Detected chapter ("${matchingChap.name}") differs from your selected chapter. Verify before saving.`;
+          } else if (det.classNumber && det.classNumber !== targetClass) {
+            mismatchWarning = `Detected Class ${det.classNumber} differs from your selected Class ${targetClass}. Verify before saving.`;
+          }
         }
 
         const defaultType: MaterialType =
@@ -761,10 +838,10 @@ export function OwnerPanelView() {
           storageFileId: uploaded.storageFileId,
           fileUrl: uploaded.fileUrl,
           thumbnailUrl: '',
-          curriculumId: detCurriculum,
-          classNumber: detClass,
-          subjectId: matchingSub?.id || targetSubjectId,
-          chapterId: matchingChap?.id || targetChapterId,
+          curriculumId: isSequentialBulk ? targetCurriculum : detCurriculum,
+          classNumber: isSequentialBulk ? targetClass : detClass,
+          subjectId: isSequentialBulk ? targetSubjectId : (matchingSub?.id || targetSubjectId),
+          chapterId: isSequentialBulk ? (sequentialPlan?.existing?.id || '') : (matchingChap?.id || targetChapterId),
           materialType: (det.materialType as MaterialType) || defaultType,
           title: det.title || uploaded.fileName.replace(/\.[^.]+$/, ''),
           description: det.description || '',
@@ -774,6 +851,8 @@ export function OwnerPanelView() {
           aiConfidenceNote:
             uploaded.sourceType === 'google_drive'
               ? 'Saved to Google Drive with high-speed 1GB+ Cloud Streaming.'
+              : isSequentialBulk && sequentialPlan
+              ? `Auto-mapped #${i + 1} → Ch ${sequentialPlan.chapterNumber}${sequentialPlan.isNew ? ' (auto-created on save)' : `: ${sequentialPlan.name}`}`
               : (det.confidenceNote || analyzeJson.note || 'Saved permanently in Cloud Database. Review before publishing.'),
           mismatchWarning,
           sourceType: uploaded.sourceType,
@@ -831,6 +910,38 @@ export function OwnerPanelView() {
     setSyncMessage(`Saved "${item.title}" as ${publishNow ? 'Published' : 'Draft'}.`);
   };
 
+  const handleApplySequentialChaptersToPending = (filterVideos: boolean) => {
+    if (!targetSubjectId) {
+      setUploadError('Select a Curriculum, Class, and Subject above first.');
+      return;
+    }
+    setUploadError(null);
+    let visibleIdx = 0;
+    setPendingItems((prev) =>
+      prev.map((p) => {
+        const matchesTab = filterVideos ? p.materialType === 'video' : p.materialType !== 'video';
+        if (!matchesTab) return p;
+        const plan = previewChapterTargetForIndex(
+          visibleIdx,
+          targetSubjectId,
+          targetChapterId,
+          'sequential_chapters'
+        );
+        visibleIdx += 1;
+        return {
+          ...p,
+          curriculumId: targetCurriculum,
+          classNumber: targetClass,
+          subjectId: targetSubjectId,
+          chapterId: plan.existing?.id || '',
+          mismatchWarning: null,
+          aiConfidenceNote: `Mapped #${visibleIdx} → Ch ${plan.chapterNumber}${plan.isNew ? ' (auto-created on save)' : `: ${plan.name}`}`,
+        };
+      })
+    );
+    setSyncMessage('Mapped queued files sequentially: 1st → Ch 1, 2nd → Ch 2, 3rd → Ch 3...');
+  };
+
   const handleApplyTargetToAllPending = (filterVideos: boolean) => {
     if (!targetSubjectId || !targetChapterId) {
       setUploadError('Select a Curriculum, Class, Subject, and Chapter above first.');
@@ -864,16 +975,44 @@ export function OwnerPanelView() {
     try {
       let savedCount = 0;
       const savedIds = new Set<string>();
-      for (const item of targets) {
+      const createdChapterCache = new Map<number, Chapter>();
+
+      for (let idx = 0; idx < targets.length; idx += 1) {
+        const item = targets[idx];
         const effSub = item.subjectId || targetSubjectId;
-        const effChap = item.chapterId || targetChapterId;
-        if (!effSub || !effChap) {
+        if (!effSub) {
           setUploadError(
-            `Please select a Subject and Chapter before bulk saving "${item.title}".`
+            `Please select a Subject before bulk saving "${item.title}".`
           );
           break;
         }
-        const ch = chapters.find((c) => c.id === effChap);
+        let resolvedChap: Chapter | undefined = item.chapterId
+          ? chapters.find((c) => c.id === item.chapterId)
+          : undefined;
+
+        if (!resolvedChap) {
+          if (bulkChapterAssignMode === 'sequential_chapters' || targets.length > 1) {
+            resolvedChap = await ensureChapterForIndex(
+              idx,
+              effSub,
+              item.curriculumId,
+              item.classNumber,
+              targetChapterId,
+              'sequential_chapters',
+              createdChapterCache
+            );
+          } else if (targetChapterId) {
+            resolvedChap = chapters.find((c) => c.id === targetChapterId);
+          }
+        }
+
+        if (!resolvedChap) {
+          setUploadError(
+            `Please select a Chapter before saving "${item.title}".`
+          );
+          break;
+        }
+
         const id = makeSafeId('mat');
         await saveMaterial(
           {
@@ -882,9 +1021,9 @@ export function OwnerPanelView() {
             academicYear: targetYear,
             classNumber: item.classNumber,
             subjectId: effSub,
-            chapterId: effChap,
-            chapterNumber: ch?.chapterNumber,
-            chapterName: ch?.name,
+            chapterId: resolvedChap.id,
+            chapterNumber: resolvedChap.chapterNumber,
+            chapterName: resolvedChap.name,
             title: item.title.trim().slice(0, 195) || item.fileName.slice(0, 195),
             description: item.description.slice(0, 3900),
             materialType: item.materialType,
@@ -913,7 +1052,7 @@ export function OwnerPanelView() {
       if (savedIds.size > 0) {
         setPendingItems((prev) => prev.filter((p) => !savedIds.has(p.localId)));
         setSyncMessage(
-          `Saved ${savedCount} ${filterVideos ? 'video(s)' : 'document(s)'} in sequence as ${
+          `Saved ${savedCount} ${filterVideos ? 'video(s)' : 'document(s)'} across chapters in sequence as ${
             publishNow ? 'Published' : 'Draft'
           }.`
         );
@@ -971,8 +1110,12 @@ export function OwnerPanelView() {
   };
 
   const handleSaveBulkLinks = async (publishNow: boolean, forceVideo: boolean) => {
-    if (!targetSubjectId || !targetChapterId) {
-      setUploadError('Please select Curriculum, Class, Subject, and Chapter above first.');
+    if (!targetSubjectId) {
+      setUploadError('Please select Curriculum, Class, and Subject above first.');
+      return;
+    }
+    if (bulkChapterAssignMode === 'same_chapter' && !targetChapterId) {
+      setUploadError('Please select a target Chapter above first.');
       return;
     }
     const validRows = bulkLinkPreview.filter((row) => row.title.trim() && /^https?:\/\//i.test(row.url));
@@ -983,9 +1126,19 @@ export function OwnerPanelView() {
     setUploadError(null);
     setSavingBulkLinks(true);
     try {
-      const ch = chapters.find((c) => c.id === targetChapterId);
+      const createdChapterCache = new Map<number, Chapter>();
       let count = 0;
-      for (const row of validRows) {
+      for (let idx = 0; idx < validRows.length; idx += 1) {
+        const row = validRows[idx];
+        const targetCh = await ensureChapterForIndex(
+          idx,
+          targetSubjectId,
+          targetCurriculum,
+          targetClass,
+          targetChapterId,
+          bulkChapterAssignMode,
+          createdChapterCache
+        );
         const rawUrl = row.url.trim();
         const isDrive = isDriveUrl(rawUrl);
         const isYt = rawUrl.includes('youtube.com') || rawUrl.includes('youtu.be');
@@ -1006,9 +1159,9 @@ export function OwnerPanelView() {
             academicYear: targetYear,
             classNumber: targetClass,
             subjectId: targetSubjectId,
-            chapterId: targetChapterId,
-            chapterNumber: ch?.chapterNumber,
-            chapterName: ch?.name,
+            chapterId: targetCh.id,
+            chapterNumber: targetCh.chapterNumber,
+            chapterName: targetCh.name,
             title: row.title.trim().slice(0, 195),
             description: linkDescription.trim().slice(0, 3900),
             materialType: effectiveType,
@@ -1030,9 +1183,13 @@ export function OwnerPanelView() {
       setLinkDescription('');
       setLinkThumbUrl('');
       setSyncMessage(
-        `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} in sequence as ${
-          publishNow ? 'Published' : 'Draft'
-        }.`
+        bulkChapterAssignMode === 'sequential_chapters'
+          ? `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} into sequential Chapters (1 → 2 → 3...) as ${
+              publishNow ? 'Published' : 'Draft'
+            }.`
+          : `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} as ${
+              publishNow ? 'Published' : 'Draft'
+            }.`
       );
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Bulk link import failed.');
@@ -1305,14 +1462,24 @@ export function OwnerPanelView() {
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             {visiblePending.length > 1 && (
-              <button
-                type="button"
-                disabled={savingBulkPending}
-                onClick={() => handleApplyTargetToAllPending(filterVideos)}
-                className="btn-3d px-3 min-h-[38px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer"
-              >
-                Apply Above Target to All
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={savingBulkPending}
+                  onClick={() => handleApplySequentialChaptersToPending(filterVideos)}
+                  className="btn-3d px-3 min-h-[38px] text-xs font-medium rounded-xl border border-[#45C8FF]/50 bg-sky-50/70 dark:bg-[#4F8CFF]/15 text-sky-700 dark:text-[#45C8FF] cursor-pointer"
+                >
+                  1st → Ch 1, 2nd → Ch 2...
+                </button>
+                <button
+                  type="button"
+                  disabled={savingBulkPending}
+                  onClick={() => handleApplyTargetToAllPending(filterVideos)}
+                  className="btn-3d px-3 min-h-[38px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer"
+                >
+                  Same Chapter All
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -2002,7 +2169,7 @@ export function OwnerPanelView() {
               { label: 'Total Tests', val: tests.length },
               { label: 'Published', val: publishedCount },
               { label: 'Drafts', val: draftCount },
-              { label: 'Cloud Storage', val: formatBytes(storageStats.totalBytes) },
+              { label: 'Cloud Storage', val: formatBytes(storageStats.totalBytes + driveStorageBytes) },
             ].map((stat) => (
               <div key={stat.label} className="glass-card card-lift rounded-xl p-3.5 sm:p-4">
                 <div className="text-xs text-slate-500 dark:text-[#A0A8BC]">{stat.label}</div>
@@ -4411,45 +4578,84 @@ export function OwnerPanelView() {
                       />
                     </div>
 
+                    <div className="flex flex-wrap items-center gap-2 p-2 rounded-xl border border-slate-200 dark:border-[#4F8CFF]/20 bg-slate-50/60 dark:bg-[#070912]/50 text-xs">
+                      <span className="font-medium text-slate-600 dark:text-[#A0A8BC]">Bulk Chapter Mapping:</span>
+                      <button
+                        type="button"
+                        onClick={() => setBulkChapterAssignMode('sequential_chapters')}
+                        className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${
+                          bulkChapterAssignMode === 'sequential_chapters'
+                            ? 'btn-gradient-primary'
+                            : 'text-slate-600 dark:text-[#A0A8BC] hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        1st → Ch 1, 2nd → Ch 2, 3rd → Ch 3...
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBulkChapterAssignMode('same_chapter')}
+                        className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${
+                          bulkChapterAssignMode === 'same_chapter'
+                            ? 'btn-gradient-primary'
+                            : 'text-slate-600 dark:text-[#A0A8BC] hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        All into Selected Chapter
+                      </button>
+                    </div>
+
                     {bulkLinkPreview.length > 0 && (
                       <div className="space-y-2">
                         <div className="text-xs font-semibold text-slate-700 dark:text-[#F5F7FF]">
-                          Preview Queue ({bulkLinkPreview.length} videos will save in this exact order)
+                          Preview Queue ({bulkLinkPreview.length} videos ·{' '}
+                          {bulkChapterAssignMode === 'sequential_chapters'
+                            ? 'Each item goes into its own next chapter'
+                            : 'All into selected chapter'}
+                          )
                         </div>
                         <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-[#4F8CFF]/20 divide-y divide-slate-100 dark:divide-[#4F8CFF]/15">
-                          {bulkLinkPreview.map((row, rIdx) => (
-                            <div key={row.id} className="p-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
-                              <span className="w-7 text-center font-semibold text-[#45C8FF] shrink-0 tabular-nums">
-                                {rIdx + 1}.
-                              </span>
-                              <input
-                                type="text"
-                                value={row.title}
-                                onChange={(e) =>
-                                  setBulkLinkPreview((prev) =>
-                                    prev.map((it) =>
-                                      it.id === row.id ? { ...it, title: e.target.value } : it
+                          {bulkLinkPreview.map((row, rIdx) => {
+                            const chPlan = previewChapterTargetForIndex(
+                              rIdx,
+                              targetSubjectId,
+                              targetChapterId,
+                              bulkChapterAssignMode
+                            );
+                            return (
+                              <div key={row.id} className="p-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
+                                <span className="px-2 py-1 rounded-md bg-sky-500/15 text-[#45C8FF] font-semibold shrink-0 tabular-nums">
+                                  Ch {chPlan.chapterNumber}
+                                  {chPlan.isNew ? ' (New)' : ''}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={row.title}
+                                  onChange={(e) =>
+                                    setBulkLinkPreview((prev) =>
+                                      prev.map((it) =>
+                                        it.id === row.id ? { ...it, title: e.target.value } : it
+                                      )
                                     )
-                                  )
-                                }
-                                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded bg-white/70 dark:bg-[#070912]/60 border border-slate-200 dark:border-[#4F8CFF]/20 text-xs"
-                                placeholder="Lesson Title"
-                              />
-                              <span className="text-[11px] text-slate-500 dark:text-[#A0A8BC] truncate max-w-[200px]">
-                                {row.url}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setBulkLinkPreview((prev) => prev.filter((it) => it.id !== row.id))
-                                }
-                                className="text-rose-500 hover:text-rose-400 px-1.5 cursor-pointer"
-                                aria-label="Remove row"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ))}
+                                  }
+                                  className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded bg-white/70 dark:bg-[#070912]/60 border border-slate-200 dark:border-[#4F8CFF]/20 text-xs"
+                                  placeholder="Lesson Title"
+                                />
+                                <span className="text-[11px] text-slate-500 dark:text-[#A0A8BC] truncate max-w-[180px]">
+                                  {row.url}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBulkLinkPreview((prev) => prev.filter((it) => it.id !== row.id))
+                                  }
+                                  className="text-rose-500 hover:text-rose-400 px-1.5 cursor-pointer"
+                                  aria-label="Remove row"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -4543,7 +4749,7 @@ export function OwnerPanelView() {
                     : 'Choose 1 PDF or Bulk Select up to 20 PDFs, Textbooks, Worksheets & Notes'}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-[#A0A8BC] mt-1">
-                  Saved permanently across all devices (up to 45 MB per file, 20 files per batch) · Batch Save &amp; Publish ready below
+                  Up to 10 MB stored directly in database; larger PDFs automatically upload via connected Google Drive (up to your Drive quota)
                 </div>
                 <input
                   type="file"
@@ -4712,59 +4918,98 @@ export function OwnerPanelView() {
                       Allow Student Download for all items
                     </label>
 
+                    <div className="flex flex-wrap items-center gap-2 p-2 rounded-xl border border-slate-200 dark:border-[#4F8CFF]/20 bg-slate-50/60 dark:bg-[#070912]/50 text-xs">
+                      <span className="font-medium text-slate-600 dark:text-[#A0A8BC]">Bulk Chapter Mapping:</span>
+                      <button
+                        type="button"
+                        onClick={() => setBulkChapterAssignMode('sequential_chapters')}
+                        className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${
+                          bulkChapterAssignMode === 'sequential_chapters'
+                            ? 'btn-gradient-primary'
+                            : 'text-slate-600 dark:text-[#A0A8BC] hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        1st → Ch 1, 2nd → Ch 2, 3rd → Ch 3...
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBulkChapterAssignMode('same_chapter')}
+                        className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${
+                          bulkChapterAssignMode === 'same_chapter'
+                            ? 'btn-gradient-primary'
+                            : 'text-slate-600 dark:text-[#A0A8BC] hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        All into Selected Chapter
+                      </button>
+                    </div>
+
                     {bulkLinkPreview.length > 0 && (
                       <div className="space-y-2">
                         <div className="text-xs font-semibold text-slate-700 dark:text-[#F5F7FF]">
-                          Preview Queue ({bulkLinkPreview.length} documents will save in this exact order)
+                          Preview Queue ({bulkLinkPreview.length} documents ·{' '}
+                          {bulkChapterAssignMode === 'sequential_chapters'
+                            ? 'Each item goes into its own next chapter'
+                            : 'All into selected chapter'}
+                          )
                         </div>
                         <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-[#4F8CFF]/20 divide-y divide-slate-100 dark:divide-[#4F8CFF]/15">
-                          {bulkLinkPreview.map((row, rIdx) => (
-                            <div key={row.id} className="p-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
-                              <span className="w-7 text-center font-semibold text-[#45C8FF] shrink-0 tabular-nums">
-                                {rIdx + 1}.
-                              </span>
-                              <input
-                                type="text"
-                                value={row.title}
-                                onChange={(e) =>
-                                  setBulkLinkPreview((prev) =>
-                                    prev.map((it) =>
-                                      it.id === row.id ? { ...it, title: e.target.value } : it
+                          {bulkLinkPreview.map((row, rIdx) => {
+                            const chPlan = previewChapterTargetForIndex(
+                              rIdx,
+                              targetSubjectId,
+                              targetChapterId,
+                              bulkChapterAssignMode
+                            );
+                            return (
+                              <div key={row.id} className="p-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
+                                <span className="px-2 py-1 rounded-md bg-sky-500/15 text-[#45C8FF] font-semibold shrink-0 tabular-nums">
+                                  Ch {chPlan.chapterNumber}
+                                  {chPlan.isNew ? ' (New)' : ''}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={row.title}
+                                  onChange={(e) =>
+                                    setBulkLinkPreview((prev) =>
+                                      prev.map((it) =>
+                                        it.id === row.id ? { ...it, title: e.target.value } : it
+                                      )
                                     )
-                                  )
-                                }
-                                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded bg-white/70 dark:bg-[#070912]/60 border border-slate-200 dark:border-[#4F8CFF]/20 text-xs"
-                                placeholder="Document Title"
-                              />
-                              <select
-                                value={row.materialType}
-                                onChange={(e) =>
-                                  setBulkLinkPreview((prev) =>
-                                    prev.map((it) =>
-                                      it.id === row.id
-                                        ? { ...it, materialType: e.target.value as MaterialType }
-                                        : it
+                                  }
+                                  className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded bg-white/70 dark:bg-[#070912]/60 border border-slate-200 dark:border-[#4F8CFF]/20 text-xs"
+                                  placeholder="Document Title"
+                                />
+                                <select
+                                  value={row.materialType}
+                                  onChange={(e) =>
+                                    setBulkLinkPreview((prev) =>
+                                      prev.map((it) =>
+                                        it.id === row.id
+                                          ? { ...it, materialType: e.target.value as MaterialType }
+                                          : it
+                                      )
                                     )
-                                  )
-                                }
-                                className="px-2 py-1.5 rounded bg-white/70 dark:bg-[#070912]/60 border border-slate-200 dark:border-[#4F8CFF]/20 text-xs"
-                              >
-                                {PDF_MATERIAL_TYPES.map((mt) => (
-                                  <option key={mt} value={mt}>{MATERIAL_TYPE_LABELS[mt].en}</option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setBulkLinkPreview((prev) => prev.filter((it) => it.id !== row.id))
-                                }
-                                className="text-rose-500 hover:text-rose-400 px-1.5 cursor-pointer"
-                                aria-label="Remove row"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ))}
+                                  }
+                                  className="px-2 py-1.5 rounded bg-white/70 dark:bg-[#070912]/60 border border-slate-200 dark:border-[#4F8CFF]/20 text-xs"
+                                >
+                                  {PDF_MATERIAL_TYPES.map((mt) => (
+                                    <option key={mt} value={mt}>{MATERIAL_TYPE_LABELS[mt].en}</option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBulkLinkPreview((prev) => prev.filter((it) => it.id !== row.id))
+                                  }
+                                  className="text-rose-500 hover:text-rose-400 px-1.5 cursor-pointer"
+                                  aria-label="Remove row"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
