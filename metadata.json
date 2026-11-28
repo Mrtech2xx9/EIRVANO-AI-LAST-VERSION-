@@ -1,0 +1,6 @@
+{
+  "name": "Smart Study Hub",
+  "description": "Independent Classes 1–10 educational platform for Kerala SCERT and CBSE NCERT curricula with video classes, PDF library, online tests, Owner workspace, and Existing AI integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

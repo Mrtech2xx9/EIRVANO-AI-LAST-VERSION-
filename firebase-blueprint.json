@@ -1,0 +1,410 @@
+{
+  "entities": {
+    "Curriculum": {
+      "title": "Curriculum",
+      "description": "An education board curriculum (Kerala State SCERT or CBSE NCERT).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "board": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "activeEdition": { "type": "string", "maxLength": 80 },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "board", "isPublic", "updatedAt"]
+    },
+    "AcademicYear": {
+      "title": "AcademicYear",
+      "description": "Academic year and textbook edition record per curriculum.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "curriculumId": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "label": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "edition": { "type": "string", "maxLength": 80 },
+        "isCurrent": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "curriculumId", "label", "isCurrent", "isPublic", "createdAt"]
+    },
+    "ClassLevel": {
+      "title": "ClassLevel",
+      "description": "Class 1 to Class 10 per curriculum.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "curriculumId": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "classNumber": { "type": "integer" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "curriculumId", "academicYear", "classNumber", "name", "isPublic", "createdAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "A school subject within a curriculum and class.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 96, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "curriculumId": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "classNumber": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameMl": { "type": "string", "maxLength": 160 },
+        "code": { "type": "string", "maxLength": 32 },
+        "medium": { "type": "string", "maxLength": 32 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "iconName": { "type": "string", "maxLength": 64 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "owner_verification_needed"] },
+        "order": { "type": "integer" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "curriculumId", "academicYear", "classNumber", "name", "verificationStatus", "order", "isPublic", "createdAt"]
+    },
+    "Chapter": {
+      "title": "Chapter",
+      "description": "A textbook chapter within a subject.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "curriculumId": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "classNumber": { "type": "integer" },
+        "subjectId": { "type": "string", "minLength": 2, "maxLength": 96, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterNumber": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "nameMl": { "type": "string", "maxLength": 240 },
+        "order": { "type": "integer" },
+        "textbookEdition": { "type": "string", "maxLength": 80 },
+        "thumbnailUrl": { "type": "string", "maxLength": 1000 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "owner_verification_needed"] },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "curriculumId", "academicYear", "classNumber", "subjectId", "chapterNumber", "name", "order", "verificationStatus", "isPublic", "createdAt"]
+    },
+    "Material": {
+      "title": "Material",
+      "description": "Published or draft learning resource (video, PDF note, textbook, worksheet, question paper, etc.).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "curriculumId": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "classNumber": { "type": "integer" },
+        "subjectId": { "type": "string", "minLength": 2, "maxLength": 96 },
+        "chapterId": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "chapterNumber": { "type": "integer" },
+        "chapterName": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "materialType": {
+          "type": "string",
+          "enum": ["video", "pdf_note", "textbook", "worksheet", "question_paper", "revision_note", "assignment", "model_paper", "answer_key"]
+        },
+        "sourceType": { "type": "string", "enum": ["upload", "youtube", "external_url", "google_drive"] },
+        "fileUrl": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "storageFileId": { "type": "string", "maxLength": 160 },
+        "fileName": { "type": "string", "maxLength": 260 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "fileSizeBytes": { "type": "integer" },
+        "thumbnailUrl": { "type": "string", "maxLength": 1000 },
+        "durationSeconds": { "type": "integer" },
+        "allowDownload": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "aiDetected": { "type": "boolean" },
+        "aiConfidenceNote": { "type": "string", "maxLength": 400 },
+        "ownerId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "curriculumId", "academicYear", "classNumber", "subjectId", "chapterId", "title", "materialType", "sourceType", "fileUrl", "allowDownload", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Test": {
+      "title": "Test",
+      "description": "Online test or practice exam created by the Owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "curriculumId": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "classNumber": { "type": "integer" },
+        "subjectId": { "type": "string", "minLength": 2, "maxLength": 96 },
+        "chapterId": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["chapter_test", "practice_test", "unit_test", "monthly_test", "model_exam", "revision_test"] },
+        "durationMinutes": { "type": "integer" },
+        "totalMarks": { "type": "integer" },
+        "passMarks": { "type": "integer" },
+        "questionCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "ownerId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "curriculumId", "academicYear", "classNumber", "subjectId", "title", "category", "durationMinutes", "totalMarks", "passMarks", "questionCount", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "TestQuestion": {
+      "title": "TestQuestion",
+      "description": "Question belonging to an online test.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testId": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "order": { "type": "integer" },
+        "questionType": { "type": "string", "enum": ["mcq", "true_false", "fill_blank", "match", "short_answer", "long_answer"] },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "options": { "type": "array" },
+        "matchPairs": { "type": "array" },
+        "correctAnswer": { "type": "string", "maxLength": 1500 },
+        "explanation": { "type": "string", "maxLength": 2000 },
+        "marks": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "ownerId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "testId", "order", "questionType", "prompt", "correctAnswer", "marks", "status", "ownerId", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Non-PII public profile and learning preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["student", "owner"] },
+        "preferredCurriculum": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "preferredClass": { "type": "integer" },
+        "language": { "type": "string", "enum": ["en", "ml"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "preferredCurriculum", "preferredClass", "language", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record for authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "StudentProgress": {
+      "title": "StudentProgress",
+      "description": "Per-student progress for a video or PDF material.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "materialId": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "materialType": { "type": "string", "maxLength": 40 },
+        "curriculumId": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "classNumber": { "type": "integer" },
+        "subjectId": { "type": "string", "maxLength": 96 },
+        "chapterId": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 200 },
+        "lastPositionSeconds": { "type": "integer" },
+        "lastPage": { "type": "integer" },
+        "totalPages": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "saved": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "materialId", "materialType", "curriculumId", "classNumber", "subjectId", "chapterId", "title", "completed", "saved", "updatedAt"]
+    },
+    "CompletedChapter": {
+      "title": "CompletedChapter",
+      "description": "Chapter marked completed by a student.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "chapterId": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "curriculumId": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "classNumber": { "type": "integer" },
+        "subjectId": { "type": "string", "maxLength": 96 },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "chapterId", "curriculumId", "classNumber", "subjectId", "completedAt"]
+    },
+    "TestAttempt": {
+      "title": "TestAttempt",
+      "description": "Submitted student attempt for an online test.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "testId": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "testTitle": { "type": "string", "maxLength": 200 },
+        "curriculumId": { "type": "string", "enum": ["kerala_scert", "cbse_ncert"] },
+        "classNumber": { "type": "integer" },
+        "subjectId": { "type": "string", "maxLength": 96 },
+        "chapterId": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 40 },
+        "score": { "type": "integer" },
+        "totalMarks": { "type": "integer" },
+        "percentage": { "type": "integer" },
+        "responses": { "type": "array" },
+        "timeSpentSeconds": { "type": "integer" },
+        "submittedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "testId", "testTitle", "curriculumId", "classNumber", "subjectId", "category", "score", "totalMarks", "percentage", "responses", "timeSpentSeconds", "submittedAt"]
+    },
+    "UploadHistory": {
+      "title": "UploadHistory",
+      "description": "Owner audit log of material uploads, edits, publishes, and deletes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "action": { "type": "string", "enum": ["upload", "edit", "replace", "publish", "unpublish", "delete", "bulk_upload"] },
+        "materialId": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 200 },
+        "materialType": { "type": "string", "maxLength": 40 },
+        "fileSizeBytes": { "type": "integer" },
+        "status": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "action", "materialId", "title", "materialType", "fileSizeBytes", "status", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted Owner/Admin allowlist document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Owner-configurable site name, logo URL, and tagline.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "logoUrl": { "type": "string", "maxLength": 1000 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "siteName", "isPublic", "updatedAt"]
+    },
+    "CloudFile": {
+      "title": "CloudFile",
+      "description": "Permanent cloud-stored binary file metadata (PDFs, notes, images, videos).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fileSizeBytes": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "isPublic": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fileName", "mimeType", "fileSizeBytes", "chunkCount", "isPublic", "ownerId", "createdAt"]
+    },
+    "CloudFileChunk": {
+      "title": "CloudFileChunk",
+      "description": "Base64-encoded binary chunk belonging to a CloudFile document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "index": { "type": "integer" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 900000 },
+        "isPublic": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fileId", "index", "data", "isPublic", "ownerId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/curricula/{curriculumId}": {
+      "schema": { "$ref": "#/entities/Curriculum" },
+      "description": "Curriculum boards (Kerala SCERT, CBSE NCERT)."
+    },
+    "/academicYears/{yearId}": {
+      "schema": { "$ref": "#/entities/AcademicYear" },
+      "description": "Academic years and textbook editions."
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/ClassLevel" },
+      "description": "Classes 1 to 10 per curriculum."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Subjects per curriculum and class."
+    },
+    "/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/Chapter" },
+      "description": "Chapters per subject."
+    },
+    "/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/Material" },
+      "description": "Educational videos, PDFs, notes, textbooks, worksheets, question papers."
+    },
+    "/tests/{testId}": {
+      "schema": { "$ref": "#/entities/Test" },
+      "description": "Online tests and exams."
+    },
+    "/testQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/TestQuestion" },
+      "description": "Questions for online tests."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User non-PII profile and preferences."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII email record for each user."
+    },
+    "/users/{userId}/progress/{materialId}": {
+      "schema": { "$ref": "#/entities/StudentProgress" },
+      "description": "Student video/PDF progress and bookmarks."
+    },
+    "/users/{userId}/completedChapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/CompletedChapter" },
+      "description": "Student completed chapters."
+    },
+    "/users/{userId}/testAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/TestAttempt" },
+      "description": "Student test attempts and scores."
+    },
+    "/uploadHistory/{logId}": {
+      "schema": { "$ref": "#/entities/UploadHistory" },
+      "description": "Owner-only upload and content management audit log."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted Owner/Admin records."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Publicly readable, Owner-managed site branding configuration."
+    },
+    "/cloudFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/CloudFile" },
+      "description": "Permanent cloud-stored binary file metadata."
+    },
+    "/cloudFiles/{fileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CloudFileChunk" },
+      "description": "Binary data chunks for a CloudFile."
+    }
+  }
+}

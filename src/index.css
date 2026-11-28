@@ -1,0 +1,227 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', 'Noto Sans Malayalam', system-ui, sans-serif;
+    --font-sans: 'DM Sans', 'Noto Sans Malayalam', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+    --bg-primary: #F8FAFC;
+    --bg-secondary: #EEF2FF;
+    --bg-card: rgba(255, 255, 255, 0.88);
+    --bg-navy: #0F172A;
+    --accent-cyan: #0284C7;
+    --accent-blue: #2563EB;
+    --accent-purple: #7C3AED;
+    --accent-gold: #D97706;
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+  }
+
+  .dark {
+    --bg-primary: #070912;
+    --bg-secondary: #101526;
+    --bg-card: rgba(23, 29, 48, 0.78);
+    --bg-navy: #111827;
+    --accent-cyan: #45C8FF;
+    --accent-blue: #4F8CFF;
+    --accent-purple: #A855F7;
+    --accent-gold: #E7C84B;
+    --text-primary: #F5F7FF;
+    --text-secondary: #A0A8BC;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    overflow-x: clip;
+    max-width: 100%;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Futuristic Dark Glassmorphism Card Surface */
+.glass-card {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 8px 28px -10px rgba(15, 23, 42, 0.08);
+}
+
+.dark .glass-card {
+  background: linear-gradient(155deg, rgba(23, 29, 48, 0.84) 0%, rgba(16, 21, 38, 0.86) 100%);
+  border: 1px solid rgba(79, 140, 255, 0.22);
+  box-shadow:
+    0 12px 36px -14px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Futuristic Gradient Action Buttons */
+.btn-gradient-primary {
+  background: linear-gradient(135deg, #4F8CFF 0%, #45C8FF 100%);
+  color: #070912;
+  font-weight: 600;
+  border: 1px solid rgba(69, 200, 255, 0.45);
+  box-shadow: 0 6px 20px -6px rgba(69, 200, 255, 0.45);
+}
+
+.btn-gradient-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #5F98FF 0%, #63D3FF 100%);
+  box-shadow: 0 8px 26px -4px rgba(69, 200, 255, 0.6);
+}
+
+.btn-gradient-purple {
+  background: linear-gradient(135deg, #A855F7 0%, #4F8CFF 100%);
+  color: #F5F7FF;
+  font-weight: 600;
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  box-shadow: 0 6px 20px -6px rgba(168, 85, 247, 0.45);
+}
+
+.btn-gradient-purple:hover:not(:disabled) {
+  box-shadow: 0 8px 26px -4px rgba(168, 85, 247, 0.62);
+}
+
+.btn-gradient-gold {
+  background: linear-gradient(135deg, #E7C84B 0%, #45C8FF 100%);
+  color: #070912;
+  font-weight: 700;
+  border: 1px solid rgba(231, 200, 75, 0.45);
+  box-shadow: 0 6px 20px -6px rgba(231, 200, 75, 0.35);
+}
+
+/* Tactile 3D button press & subtle desktop hover lift */
+.btn-3d {
+  transition:
+    transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 170ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 170ms ease,
+    border-color 170ms ease;
+  box-shadow: 0 1px 2px rgba(7, 9, 18, 0.14), inset 0 -1px 0 rgba(7, 9, 18, 0.14);
+}
+
+.btn-3d:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+  box-shadow: 0 0 0 rgba(7, 9, 18, 0.04);
+}
+
+@media (hover: hover) {
+  .btn-3d:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  .card-lift {
+    transition:
+      transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 200ms ease;
+  }
+
+  .card-lift:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px -8px rgba(15, 23, 42, 0.14);
+  }
+
+  .dark .card-lift:hover {
+    border-color: rgba(69, 200, 255, 0.48);
+    box-shadow: 0 14px 32px -10px rgba(69, 200, 255, 0.22);
+  }
+}
+
+/* Touch feedback on mobile */
+@media (hover: none) {
+  .card-lift:active {
+    transform: scale(0.985);
+  }
+}
+
+/* Futuristic ambient aura gradients for ParticleBackground */
+.futuristic-aura-top {
+  position: absolute;
+  top: -18%;
+  left: -10%;
+  width: 65vw;
+  height: 55vh;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(79, 140, 255, 0.12) 0%, rgba(168, 85, 247, 0.06) 45%, transparent 72%);
+  filter: blur(60px);
+  animation: floatAura 18s ease-in-out infinite alternate;
+}
+
+.futuristic-aura-bottom {
+  position: absolute;
+  bottom: -15%;
+  right: -8%;
+  width: 60vw;
+  height: 50vh;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(69, 200, 255, 0.1) 0%, rgba(231, 200, 75, 0.05) 45%, transparent 72%);
+  filter: blur(65px);
+  animation: floatAura 22s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes floatAura {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(3%, 4%, 0) scale(1.06);
+  }
+}
+
+/* Subtle ambient background glow */
+.bg-ambient-glow {
+  background-image:
+    radial-gradient(60% 45% at 12% 0%, rgba(79, 140, 255, 0.08), transparent 70%),
+    radial-gradient(50% 40% at 88% 8%, rgba(168, 85, 247, 0.06), transparent 70%);
+}
+
+.dark .bg-ambient-glow {
+  background-color: #070912;
+  background-image:
+    radial-gradient(65% 45% at 14% 0%, rgba(79, 140, 255, 0.14), transparent 70%),
+    radial-gradient(55% 42% at 88% 6%, rgba(168, 85, 247, 0.11), transparent 70%),
+    radial-gradient(45% 40% at 50% 95%, rgba(69, 200, 255, 0.07), transparent 70%);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
+}
