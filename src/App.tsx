@@ -1,23 +1,41 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { BookOpen } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppProvider, useApp } from './context/AppContext';
+import { DEFAULT_LOGO_URL } from './data/curriculumSeed';
+import { CloudMediaImg } from './components/CloudMediaImg';
 import { ParticleBackground } from './components/ParticleBackground';
 import { Navbar } from './components/Navbar';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { HomeIntroView } from './components/HomeIntroView';
-import { ClassSelectView } from './components/ClassSelectView';
-import { SubjectSelectView } from './components/SubjectSelectView';
-import { StudentHomeView } from './components/StudentHomeView';
-import { VideoLearningView } from './components/VideoLearningView';
-import { PdfLibraryView } from './components/PdfLibraryView';
-import { TestsView } from './components/TestsView';
-import { StudentDashboardView } from './components/StudentDashboardView';
-import { OwnerPanelView } from './components/OwnerPanelView';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { GlobalFloatingAiButton } from './components/GlobalFloatingAiButton';
 import { CustomAiModal } from './components/CustomAiModal';
+
+const ClassSelectView = lazy(() =>
+  import('./components/ClassSelectView').then((m) => ({ default: m.ClassSelectView }))
+);
+const SubjectSelectView = lazy(() =>
+  import('./components/SubjectSelectView').then((m) => ({ default: m.SubjectSelectView }))
+);
+const StudentHomeView = lazy(() =>
+  import('./components/StudentHomeView').then((m) => ({ default: m.StudentHomeView }))
+);
+const VideoLearningView = lazy(() =>
+  import('./components/VideoLearningView').then((m) => ({ default: m.VideoLearningView }))
+);
+const PdfLibraryView = lazy(() =>
+  import('./components/PdfLibraryView').then((m) => ({ default: m.PdfLibraryView }))
+);
+const TestsView = lazy(() =>
+  import('./components/TestsView').then((m) => ({ default: m.TestsView }))
+);
+const StudentDashboardView = lazy(() =>
+  import('./components/StudentDashboardView').then((m) => ({ default: m.StudentDashboardView }))
+);
+const OwnerPanelView = lazy(() =>
+  import('./components/OwnerPanelView').then((m) => ({ default: m.OwnerPanelView }))
+);
 
 function AppShell() {
   const {
@@ -46,15 +64,23 @@ function AppShell() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             >
-              {route === 'home' && <HomeIntroView />}
-              {route === 'classes' && <ClassSelectView />}
-              {route === 'subjects' && <SubjectSelectView />}
-              {route === 'explore' && <StudentHomeView />}
-              {route === 'videos' && <VideoLearningView />}
-              {route === 'library' && <PdfLibraryView />}
-              {route === 'tests' && <TestsView />}
-              {route === 'dashboard' && <StudentDashboardView />}
-              {route === 'owner' && <OwnerPanelView />}
+              <Suspense
+                fallback={
+                  <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 text-center text-sm text-slate-500 dark:text-[#A0A8BC]">
+                    Loading page…
+                  </div>
+                }
+              >
+                {route === 'home' && <HomeIntroView />}
+                {route === 'classes' && <ClassSelectView />}
+                {route === 'subjects' && <SubjectSelectView />}
+                {route === 'explore' && <StudentHomeView />}
+                {route === 'videos' && <VideoLearningView />}
+                {route === 'library' && <PdfLibraryView />}
+                {route === 'tests' && <TestsView />}
+                {route === 'dashboard' && <StudentDashboardView />}
+                {route === 'owner' && <OwnerPanelView />}
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         </main>
@@ -64,14 +90,21 @@ function AppShell() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-12">
               <div className="md:col-span-5 space-y-3">
-                <div className="flex items-center gap-2.5 font-display text-lg font-bold text-slate-900 dark:text-[#F5F7FF]">
-                  <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#4F8CFF] to-[#45C8FF] flex items-center justify-center text-[#070912]">
-                    <BookOpen className="w-4 h-4" />
+                <div className="flex items-center gap-3 font-display text-lg font-bold text-slate-900 dark:text-[#F5F7FF]">
+                  <CloudMediaImg
+                    src={siteSettings.logoUrl?.trim() || DEFAULT_LOGO_URL}
+                    fallbackSrc={DEFAULT_LOGO_URL}
+                    alt="EIRVANO AI Logo"
+                    className="w-9 h-9 rounded-full object-cover border border-[#45C8FF]/45 shrink-0"
+                  />
+                  <span>
+                    {siteSettings.siteName && siteSettings.siteName !== 'Smart Study Hub'
+                      ? siteSettings.siteName
+                      : 'EIRVANO AI – Intelligent AI Assistant'}
                   </span>
-                  <span>{siteSettings.siteName || 'Smart Study Hub'}</span>
                 </div>
                 <p className="text-sm text-slate-600 dark:text-[#A0A8BC] leading-relaxed max-w-md">
-                  {siteSettings.tagline || 'Classes 1–10 · Kerala SCERT & CBSE NCERT'}. Organized chapter-by-chapter video classrooms, digital study notes, and online practice exams.
+                  Discover EIRVANO AI, your intelligent AI assistant for answering questions, learning, creativity, and everyday tasks, alongside Classes 1–10 Kerala SCERT &amp; CBSE NCERT resources.
                 </p>
               </div>
 
@@ -192,7 +225,7 @@ function AppShell() {
 
             <div className="mt-10 pt-6 border-t border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500 dark:text-[#A0A8BC]">
               <div>
-                © {new Date().getFullYear()} {siteSettings.siteName || 'Smart Study Hub'}. All academic resources organized by syllabus.
+                © {new Date().getFullYear()} EIRVANO AI – Intelligent AI Assistant. Think · Create · Explore.
               </div>
               <div>Kerala State SCERT · CBSE NCERT · Classes 1–10</div>
             </div>

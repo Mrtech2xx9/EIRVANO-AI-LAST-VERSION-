@@ -177,9 +177,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   useEffect(() => {
-    const titleBase = siteSettings.siteName || 'Smart Study Hub';
-    document.title = `${titleBase} — EIRVANO AI (Kerala SCERT & CBSE)`;
-    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    const rawName = siteSettings.siteName?.trim();
+    const isDefaultBrand = !rawName || rawName === 'Smart Study Hub' || rawName === 'EIRVANO AI';
+    document.title = isDefaultBrand
+      ? 'EIRVANO AI – Intelligent AI Assistant'
+      : `${rawName} – Intelligent AI Assistant`;
+
+    document.documentElement.lang = language === 'ml' ? 'ml' : 'en';
+
+    const canonicalUrl =
+      window.location.hostname === 'mrtech2xx9.github.io'
+        ? 'https://mrtech2xx9.github.io/EIRVANO-AI-LAST-VERSION-/'
+        : `${window.location.origin}${window.location.pathname}`;
     let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!canonicalLink) {
       canonicalLink = document.createElement('link');
@@ -195,7 +204,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       document.head.appendChild(ogUrl);
     }
     ogUrl.content = canonicalUrl;
-  }, [siteSettings.siteName]);
+  }, [siteSettings.siteName, language]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));

@@ -57,32 +57,32 @@ export function Navbar({ onOpenSearch }: NavbarProps) {
     setMobileMenuOpen(false);
   };
 
+  const rawSiteName = siteSettings.siteName?.trim();
   const brandText =
-    language === 'ml' && siteSettings.siteName === 'Smart Study Hub'
-      ? t(language, 'brand')
-      : siteSettings.siteName || t(language, 'brand');
+    !rawSiteName || rawSiteName === 'Smart Study Hub' || rawSiteName === 'EIRVANO AI'
+      ? language === 'ml'
+        ? 'EIRVANO AI'
+        : 'EIRVANO AI'
+      : rawSiteName;
+
+  const logoSrc = siteSettings.logoUrl?.trim() || './assets/aistudio/file_0000000027d482089bcdc47b4c731690_ebf7901b.png';
 
   return (
     <header className="sticky top-0 z-40 bg-white/90 dark:bg-[#070912]/88 backdrop-blur-xl border-b border-slate-200/80 dark:border-white/10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 lg:gap-8">
-        {/* Zone 1: Website Brand Wordmark */}
+        {/* Zone 1: Website Brand Logo & Wordmark */}
         <button
           type="button"
           onClick={() => handleNav('home')}
           className="flex items-center gap-2.5 min-h-[40px] py-1 text-left font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-[#F5F7FF] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#45C8FF] rounded"
         >
-          {siteSettings.logoUrl ? (
-            <CloudMediaImg
-              src={siteSettings.logoUrl}
-              alt={brandText}
-              className="w-7 h-7 rounded-md object-cover border border-[#45C8FF]/40 shrink-0"
-            />
-          ) : (
-            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#4F8CFF] to-[#45C8FF] flex items-center justify-center text-[#070912] shrink-0">
-              <BookOpen className="w-4 h-4" />
-            </span>
-          )}
-          <span className="truncate max-w-[180px] sm:max-w-none">{brandText}</span>
+          <CloudMediaImg
+            src={logoSrc}
+            fallbackSrc="./assets/aistudio/file_0000000027d482089bcdc47b4c731690_ebf7901b.png"
+            alt="EIRVANO AI Website Logo"
+            className="w-9 h-9 rounded-full object-cover border border-[#45C8FF]/50 shadow-sm shrink-0"
+          />
+          <span className="truncate max-w-[160px] sm:max-w-none">{brandText}</span>
         </button>
 
         {/* Zone 2: Clean Single-Line Website Navigation */}

@@ -2,11 +2,13 @@ import { AcademicYear, ClassLevel, Curriculum, CurriculumId, SiteSettings } from
 
 export const DEFAULT_ACADEMIC_YEAR = '2025-26';
 
+export const DEFAULT_LOGO_URL = './assets/aistudio/file_0000000027d482089bcdc47b4c731690_ebf7901b.png';
+
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   id: 'public',
-  siteName: 'Smart Study Hub',
-  logoUrl: '',
-  tagline: 'Classes 1–10 · Kerala SCERT & CBSE NCERT',
+  siteName: 'EIRVANO AI',
+  logoUrl: DEFAULT_LOGO_URL,
+  tagline: 'Think · Create · Explore · Classes 1–10 (Kerala SCERT & CBSE)',
   customAiUrl: 'https://mr-tech-ai-1.ai.studio/',
   isPublic: true,
 };

@@ -9,7 +9,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { DEFAULT_LOGO_URL } from '../data/curriculumSeed';
 import { MATERIAL_TYPE_LABELS } from '../types';
+import { CloudMediaImg } from './CloudMediaImg';
 
 export function HomeIntroView() {
   const {
@@ -109,18 +111,26 @@ export function HomeIntroView() {
       <section className="relative overflow-hidden border-b border-slate-200/80 dark:border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           <div className="lg:col-span-7 space-y-6">
-            <p className="text-xs sm:text-sm font-semibold tracking-wide text-sky-700 dark:text-[#45C8FF]">
-              Kerala State (SCERT) · CBSE (NCERT) · Classes 1–10
-            </p>
-            <h1 className="font-display text-[clamp(2.15rem,4.4vw,3.75rem)] font-bold tracking-tight leading-[1.08] text-slate-900 dark:text-[#F5F7FF] text-balance">
+            <div className="inline-flex items-center gap-3">
+              <CloudMediaImg
+                src={siteSettings.logoUrl?.trim() || DEFAULT_LOGO_URL}
+                fallbackSrc={DEFAULT_LOGO_URL}
+                alt="EIRVANO AI Logo"
+                className="w-10 h-10 rounded-full object-cover border border-[#45C8FF]/50 shadow-md shrink-0"
+              />
+              <p className="text-xs sm:text-sm font-semibold tracking-wide text-sky-700 dark:text-[#45C8FF]">
+                EIRVANO AI · Think · Create · Explore · Classes 1–10
+              </p>
+            </div>
+            <h1 className="font-display text-[clamp(2.1rem,4.3vw,3.65rem)] font-bold tracking-tight leading-[1.08] text-slate-900 dark:text-[#F5F7FF] text-balance">
               {language === 'ml'
-                ? 'ക്ലാസ് 1 മുതൽ 10 വരെയുള്ള സമ്പൂർണ്ണ ഡിജിറ്റൽ പഠന വെബ്‌സൈറ്റ്'
-                : 'Structured academic learning across Classes 1 to 10'}
+                ? 'EIRVANO AI – ഇന്റലിജന്റ് AI അസിസ്റ്റന്റ്'
+                : 'EIRVANO AI – Intelligent AI Assistant'}
             </h1>
             <p className="text-base sm:text-lg text-slate-600 dark:text-[#A0A8BC] leading-relaxed max-w-2xl">
               {language === 'ml'
-                ? 'കേരള സ്റ്റേറ്റ് സിലബസും CBSE സിലബസും വ്യക്തമായി വേർതിരിച്ച് ഓരോ ക്ലാസിനും വിഷയത്തിനും അധ്യായത്തിനും വീഡിയോ ക്ലാസുകളും PDF നോട്ടുകളും പരീക്ഷകളും ലഭ്യമാണ്.'
-                : `${brandName} organizes Kerala SCERT and CBSE NCERT subjects, chapters, video lectures, PDF study materials, and practice exams into clean, dedicated learning pages.`}
+                ? 'ചോദ്യങ്ങൾക്ക് ഉത്തരം നൽകാനും പഠനത്തിനും ക്രിയേറ്റിവിറ്റിക്കും ദൈനംദിന കാര്യങ്ങൾക്കും വേണ്ടിയുള്ള നിങ്ങളുടെ സ്മാർട്ട് AI അസിസ്റ്റന്റ്. വിദ്യാർത്ഥികൾക്കും പഠിതാക്കൾക്കുമായി ക്ലാസ് 1–10 കേരള SCERT & CBSE വീഡിയോ ക്ലാസുകളും PDF നോട്ടുകളും പരീക്ഷകളും ലഭ്യമാണ്.'
+                : 'Discover EIRVANO AI, your intelligent AI assistant for answering questions, learning, creativity, and everyday tasks. Built for students, creators, and everyday users, it combines instant AI assistance with Classes 1–10 Kerala SCERT and CBSE NCERT video classes, PDF notes, and practice tests.'}
             </p>
 
             <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -138,7 +148,7 @@ export function HomeIntroView() {
                 className="inline-flex items-center justify-center gap-2 px-6 min-h-[48px] text-sm font-semibold rounded-xl border border-slate-300 dark:border-white/15 bg-white/70 dark:bg-white/[0.04] text-slate-800 dark:text-[#F5F7FF] hover:border-[#45C8FF]/60 transition-colors cursor-pointer w-full sm:w-auto"
               >
                 <Sparkles className="w-4 h-4 shrink-0 text-[#45C8FF]" />
-                <span>{language === 'ml' ? 'MR TECH AI സഹായം' : 'Ask MR TECH AI'}</span>
+                <span>{language === 'ml' ? 'EIRVANO AI തുറക്കുക' : 'Ask EIRVANO AI'}</span>
               </button>
             </div>
           </div>
@@ -147,7 +157,9 @@ export function HomeIntroView() {
             <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 shadow-2xl aspect-[4/3] bg-slate-900">
               <img
                 src="./src/assets/images/hero_smart_study_1795801508609.jpg"
-                alt="Organized study desk with textbooks, notebook, and warm study lamp"
+                alt="EIRVANO AI intelligent AI assistant and digital study workspace"
+                fetchPriority="high"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
@@ -282,6 +294,8 @@ export function HomeIntroView() {
               <img
                 src="./src/assets/images/kerala_scert_cover_1795801508753.jpg"
                 alt="Kerala State SCERT textbooks on wooden study desk"
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
@@ -317,6 +331,8 @@ export function HomeIntroView() {
               <img
                 src="./src/assets/images/cbse_ncert_cover_1795801509895.jpg"
                 alt="CBSE NCERT mathematics and science textbooks"
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
@@ -421,6 +437,8 @@ export function HomeIntroView() {
                       <img
                         src="./src/assets/images/video_lecture_thumb_1795801510006.jpg"
                         alt={vid.title}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
@@ -447,29 +465,37 @@ export function HomeIntroView() {
         </div>
       </section>
 
-      {/* 5. MR TECH AI Website Spotlight */}
+      {/* 5. EIRVANO AI Website Spotlight */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
         <div className="rounded-3xl border border-slate-200 dark:border-[#4F8CFF]/25 bg-gradient-to-r from-slate-900 via-[#101833] to-[#191438] text-white p-8 sm:p-10 lg:p-12 flex flex-col lg:flex-row lg:items-center justify-between gap-8 shadow-2xl">
-          <div className="space-y-3 max-w-2xl">
-            <div className="text-xs font-semibold tracking-wide text-[#45C8FF]">
-              Interactive Study Companion
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5 max-w-2xl">
+            <CloudMediaImg
+              src={siteSettings.logoUrl?.trim() || DEFAULT_LOGO_URL}
+              fallbackSrc={DEFAULT_LOGO_URL}
+              alt="EIRVANO AI – Think · Create · Explore"
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-[#45C8FF]/50 shadow-xl shrink-0"
+            />
+            <div className="space-y-2.5">
+              <div className="text-xs font-semibold tracking-wide text-[#45C8FF]">
+                EIRVANO AI · Intelligent AI Assistant
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-balance">
+                {language === 'ml'
+                  ? 'ഉത്തരങ്ങൾക്കും പഠനത്തിനും EIRVANO AI എപ്പോഴും കൂടെയുണ്ട്'
+                  : 'Answering questions, learning, creativity, and everyday tasks with EIRVANO AI.'}
+              </h2>
+              <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+                Open the EIRVANO AI Assistant from any page on the website for instant answers, clear explanations, creative ideas, and everyday study and productivity support.
+              </p>
             </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-balance">
-              {language === 'ml'
-                ? 'സംശയങ്ങൾക്ക് ഉടൻ മറുപടി നൽകാൻ MR TECH AI'
-                : 'Need help with a chapter? Ask MR TECH AI anytime.'}
-            </h2>
-            <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-              Open the MR TECH AI study widget from any page on the website for step-by-step explanations, chapter summaries, and exam revision help, then return seamlessly to your lesson.
-            </p>
           </div>
           <button
             type="button"
             onClick={openAiAssistant}
-            className="btn-3d btn-gradient-primary inline-flex items-center justify-center gap-2 px-7 min-h-[48px] text-sm rounded-xl shrink-0 cursor-pointer"
+            className="btn-3d btn-gradient-primary inline-flex items-center justify-center gap-2 px-7 min-h-[48px] text-sm rounded-xl shrink-0 cursor-pointer w-full sm:w-auto"
           >
             <Sparkles className="w-4 h-4 shrink-0" />
-            <span>Open MR TECH AI</span>
+            <span>Open EIRVANO AI</span>
           </button>
         </div>
       </section>

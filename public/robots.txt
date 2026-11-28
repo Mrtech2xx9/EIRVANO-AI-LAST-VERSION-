@@ -1,4 +1,7 @@
 User-agent: *
 Allow: /
 
+User-agent: Googlebot
+Allow: /
+
 Sitemap: https://mrtech2xx9.github.io/EIRVANO-AI-LAST-VERSION-/sitemap.xml

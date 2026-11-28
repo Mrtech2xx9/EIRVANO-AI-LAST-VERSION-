@@ -242,6 +242,9 @@ export function subscribeSiteSettings(
         ) {
           data.customAiUrl = 'https://mr-tech-ai-1.ai.studio/';
         }
+        if (!data.logoUrl || !data.logoUrl.trim()) {
+          data.logoUrl = DEFAULT_SITE_SETTINGS.logoUrl;
+        }
         onData({ ...data, id: snap.id });
       } else {
         onData(DEFAULT_SITE_SETTINGS);
