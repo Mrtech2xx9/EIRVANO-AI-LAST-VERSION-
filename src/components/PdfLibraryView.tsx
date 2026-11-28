@@ -15,6 +15,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { isCloudFileUrl, useCloudFileUrl } from '../lib/cloudFileStorage';
 import { upsertStudentProgress } from '../lib/firestoreService';
+import { sortMaterialsSequentially } from '../lib/materialOrder';
 import { MATERIAL_TYPE_LABELS, Material, MaterialType } from '../types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -64,8 +65,12 @@ export function PdfLibraryView() {
   const viewerRef = useRef<HTMLDivElement | null>(null);
 
   const publishedDocs = useMemo(
-    () => materials.filter((m) => m.status === 'published' && m.materialType !== 'video'),
-    [materials]
+    () =>
+      sortMaterialsSequentially(
+        materials.filter((m) => m.status === 'published' && m.materialType !== 'video'),
+        chapters
+      ),
+    [materials, chapters]
   );
 
   const classSubjects = useMemo(
@@ -95,6 +100,11 @@ export function PdfLibraryView() {
     }
     return filteredDocs[0] || publishedDocs[0] || null;
   }, [activePdfMaterial, filteredDocs, publishedDocs]);
+
+  const docQueue = filteredDocs.length > 0 ? filteredDocs : publishedDocs;
+  const activeDocIdx = activeDoc ? docQueue.findIndex((d) => d.id === activeDoc.id) : -1;
+  const prevDoc = activeDocIdx > 0 ? docQueue[activeDocIdx - 1] : null;
+  const nextDoc = activeDocIdx >= 0 && activeDocIdx < docQueue.length - 1 ? docQueue[activeDocIdx + 1] : null;
 
   const progressMap = useMemo(
     () => new Map(studentProgress.map((p) => [p.materialId, p])),
@@ -314,7 +324,7 @@ export function PdfLibraryView() {
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-[#4F8CFF]/15 max-h-[280px] lg:max-h-[640px] overflow-y-auto">
-              {filteredDocs.map((item) => {
+              {filteredDocs.map((item, idx) => {
                 const selected = activeDoc?.id === item.id;
                 const prog = progressMap.get(item.id);
                 return (
@@ -329,7 +339,7 @@ export function PdfLibraryView() {
                     <FileText className="w-4 h-4 text-sky-700 dark:text-[#45C8FF] mt-0.5 shrink-0" />
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium text-slate-900 dark:text-[#F5F7FF] line-clamp-2">
-                        {item.title}
+                        {idx + 1}. {item.title}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-[#A0A8BC] mt-1 tabular-nums">
                         {MATERIAL_TYPE_LABELS[item.materialType][language]} · Class {item.classNumber}
@@ -459,6 +469,31 @@ export function PdfLibraryView() {
                     <Maximize2 className="w-3.5 h-3.5" />
                   </button>
 
+                  {docQueue.length > 1 && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={!prevDoc}
+                        onClick={() => prevDoc && setActivePdfMaterial(prevDoc)}
+                        className="inline-flex items-center gap-1 px-2.5 min-h-[40px] text-xs font-medium rounded-lg border border-slate-200 dark:border-[#4F8CFF]/25 bg-white dark:bg-[#171D30] text-slate-700 dark:text-[#F5F7FF] disabled:opacity-40 cursor-pointer"
+                        title="Previous Document"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Prev File</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!nextDoc}
+                        onClick={() => nextDoc && setActivePdfMaterial(nextDoc)}
+                        className="inline-flex items-center gap-1 px-2.5 min-h-[40px] text-xs font-medium rounded-lg border border-slate-200 dark:border-[#4F8CFF]/25 bg-white dark:bg-[#171D30] text-slate-700 dark:text-[#F5F7FF] disabled:opacity-40 cursor-pointer"
+                        title="Next Document"
+                      >
+                        <span className="hidden sm:inline">Next File</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
                   {activeDoc.allowDownload && resolvedDocUrl && (
                     <a
                       href={
@@ -537,6 +572,33 @@ export function PdfLibraryView() {
                   />
                 )}
               </div>
+
+              {(prevDoc || nextDoc) && (
+                <div className="px-4 py-3 border-t border-slate-200 dark:border-[#4F8CFF]/20 bg-slate-50/70 dark:bg-[#070912]/70 flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    disabled={!prevDoc}
+                    onClick={() => prevDoc && setActivePdfMaterial(prevDoc)}
+                    className="inline-flex items-center gap-1.5 px-3.5 min-h-[38px] text-xs font-medium rounded-lg border border-slate-200 dark:border-[#4F8CFF]/30 bg-white dark:bg-[#171D30] text-slate-700 dark:text-[#F5F7FF] disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span className="truncate max-w-[160px] sm:max-w-[240px]">
+                      {prevDoc ? `Previous: ${prevDoc.title}` : 'Start of list'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!nextDoc}
+                    onClick={() => nextDoc && setActivePdfMaterial(nextDoc)}
+                    className="btn-3d btn-gradient-primary inline-flex items-center gap-1.5 px-4 min-h-[38px] text-xs rounded-lg disabled:opacity-40 cursor-pointer"
+                  >
+                    <span className="truncate max-w-[160px] sm:max-w-[240px]">
+                      {nextDoc ? `Next: ${nextDoc.title}` : 'End of list'}
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>

@@ -79,6 +79,7 @@ import {
 } from '../types';
 import { SUBJECT_ICON_OPTIONS, SubjectIcon } from './SubjectIcon';
 import {
+  MAX_DIRECT_CLOUD_UPLOAD_BYTES,
   deleteCloudFileRecord,
   extractCloudFileId,
   subscribeCloudFilesStats,
@@ -274,7 +275,8 @@ export function OwnerPanelView() {
     }
   };
 
-  // External Link / YouTube form
+  // External Link / YouTube form (Single & Bulk)
+  const [linkEntryMode, setLinkEntryMode] = useState<'single' | 'bulk'>('single');
   const [linkUrl, setLinkUrl] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
   const [linkType, setLinkType] = useState<MaterialType>('video');
@@ -282,6 +284,14 @@ export function OwnerPanelView() {
   const [linkThumbUrl, setLinkThumbUrl] = useState('');
   const [linkDurationMin, setLinkDurationMin] = useState(15);
   const [linkAllowDownload, setLinkAllowDownload] = useState(true);
+  const [bulkLinksText, setBulkLinksText] = useState('');
+  const [bulkLinkTitlePrefix, setBulkLinkTitlePrefix] = useState('');
+  const [bulkLinkStartNum, setBulkLinkStartNum] = useState(1);
+  const [bulkLinkPreview, setBulkLinkPreview] = useState<
+    Array<{ id: string; title: string; url: string; durationMin: number; materialType: MaterialType }>
+  >([]);
+  const [savingBulkLinks, setSavingBulkLinks] = useState(false);
+  const [savingBulkPending, setSavingBulkPending] = useState(false);
 
   // Material Edit Modal / Filter
   const [editingMaterial, setEditingMaterial] = useState<Material | null>(null);
@@ -448,6 +458,71 @@ export function OwnerPanelView() {
     }
   }, [bulkMode, bulkCount, bulkStartNum, bulkPastedText]);
 
+  // Parse pasted bulk URLs (supports "Title | URL" or plain URL per line)
+  useEffect(() => {
+    const rawLines = bulkLinksText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (rawLines.length === 0) {
+      setBulkLinkPreview([]);
+      return;
+    }
+    const isVideoTab = tab === 'videos';
+    const defaultPrefix = bulkLinkTitlePrefix.trim() || (isVideoTab ? 'Lesson' : 'Document');
+    const defaultType: MaterialType = isVideoTab
+      ? 'video'
+      : linkType === 'video'
+      ? 'pdf_note'
+      : linkType;
+    const baseNum = Math.max(1, bulkLinkStartNum || 1);
+
+    const parsed: Array<{
+      id: string;
+      title: string;
+      url: string;
+      durationMin: number;
+      materialType: MaterialType;
+    }> = [];
+
+    rawLines.forEach((line, idx) => {
+      let title = '';
+      let url = '';
+      if (line.includes('|')) {
+        const pipeIdx = line.indexOf('|');
+        const left = line.slice(0, pipeIdx).trim();
+        const right = line.slice(pipeIdx + 1).trim();
+        if (/^https?:\/\//i.test(left) && !/^https?:\/\//i.test(right)) {
+          url = left;
+          title = right;
+        } else {
+          title = left;
+          url = right;
+        }
+      } else {
+        const urlMatch = line.match(/(https?:\/\/\S+)/i);
+        if (urlMatch) {
+          url = urlMatch[1].trim();
+          const beforeUrl = line.slice(0, urlMatch.index).replace(/[\s\-–—:,]+$/, '').trim();
+          title = beforeUrl;
+        }
+      }
+
+      if (!/^https?:\/\//i.test(url)) return;
+      if (!title) {
+        title = `${defaultPrefix} ${baseNum + parsed.length}`;
+      }
+      parsed.push({
+        id: `bl_${idx}_${parsed.length}`,
+        title: title.slice(0, 195),
+        url: url.slice(0, 995),
+        durationMin: Math.max(1, linkDurationMin || 15),
+        materialType: defaultType,
+      });
+    });
+    setBulkLinkPreview(parsed);
+  }, [bulkLinksText, bulkLinkTitlePrefix, bulkLinkStartNum, linkDurationMin, linkType, tab]);
+
   // Keep Test Builder subject/chapter synced cleanly
   const testSubjects = useMemo(
     () => subjects.filter((s) => s.curriculumId === testCurriculum && s.classNumber === testClass),
@@ -537,7 +612,9 @@ export function OwnerPanelView() {
     setUploadError(null);
 
     try {
-      const selectedFiles = Array.from(fileList).slice(0, 20);
+      const selectedFiles = Array.from(fileList)
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+        .slice(0, 20);
       const token = await user.getIdToken();
 
       const catalogSample = subjects
@@ -562,8 +639,8 @@ export function OwnerPanelView() {
           sourceType: SourceType;
         };
 
-        if (isVideo && (file.size > 40 * 1024 * 1024 || hasDriveAuthorization())) {
-          // Large video (500 MB to 1 GB+) or authorized video: Upload directly to Google Drive via Resumable Upload
+        if (isVideo && file.size > MAX_DIRECT_CLOUD_UPLOAD_BYTES) {
+          // Large video (> 45 MB, up to 1 GB+): Upload directly to Google Drive via Resumable Upload
           const driveRes = await uploadLargeVideoToGoogleDrive({
             file,
             title: file.name.replace(/\.[^.]+$/, ''),
@@ -754,6 +831,100 @@ export function OwnerPanelView() {
     setSyncMessage(`Saved "${item.title}" as ${publishNow ? 'Published' : 'Draft'}.`);
   };
 
+  const handleApplyTargetToAllPending = (filterVideos: boolean) => {
+    if (!targetSubjectId || !targetChapterId) {
+      setUploadError('Select a Curriculum, Class, Subject, and Chapter above first.');
+      return;
+    }
+    setUploadError(null);
+    setPendingItems((prev) =>
+      prev.map((p) => {
+        const matchesTab = filterVideos ? p.materialType === 'video' : p.materialType !== 'video';
+        if (!matchesTab) return p;
+        return {
+          ...p,
+          curriculumId: targetCurriculum,
+          classNumber: targetClass,
+          subjectId: targetSubjectId,
+          chapterId: targetChapterId,
+          mismatchWarning: null,
+        };
+      })
+    );
+    setSyncMessage('Applied selected Curriculum, Class, Subject & Chapter to all queued files.');
+  };
+
+  const handleSaveAllPending = async (filterVideos: boolean, publishNow: boolean) => {
+    const targets = pendingItems.filter((p) =>
+      filterVideos ? p.materialType === 'video' : p.materialType !== 'video'
+    );
+    if (targets.length === 0) return;
+    setSavingBulkPending(true);
+    setUploadError(null);
+    try {
+      let savedCount = 0;
+      const savedIds = new Set<string>();
+      for (const item of targets) {
+        const effSub = item.subjectId || targetSubjectId;
+        const effChap = item.chapterId || targetChapterId;
+        if (!effSub || !effChap) {
+          setUploadError(
+            `Please select a Subject and Chapter before bulk saving "${item.title}".`
+          );
+          break;
+        }
+        const ch = chapters.find((c) => c.id === effChap);
+        const id = makeSafeId('mat');
+        await saveMaterial(
+          {
+            id,
+            curriculumId: item.curriculumId,
+            academicYear: targetYear,
+            classNumber: item.classNumber,
+            subjectId: effSub,
+            chapterId: effChap,
+            chapterNumber: ch?.chapterNumber,
+            chapterName: ch?.name,
+            title: item.title.trim().slice(0, 195) || item.fileName.slice(0, 195),
+            description: item.description.slice(0, 3900),
+            materialType: item.materialType,
+            sourceType:
+              item.sourceType ||
+              (item.fileUrl.includes('drive.google.com') ? 'google_drive' : 'upload'),
+            fileUrl: item.fileUrl,
+            storageFileId: item.storageFileId,
+            fileName: item.fileName,
+            mimeType: item.mimeType,
+            fileSizeBytes: item.fileSizeBytes,
+            thumbnailUrl: item.thumbnailUrl,
+            durationSeconds: item.durationSeconds,
+            allowDownload: item.allowDownload,
+            status: publishNow ? 'published' : 'draft',
+            aiDetected: item.aiDetected,
+            aiConfidenceNote: item.aiConfidenceNote,
+            ownerId: user.uid,
+          },
+          true,
+          'bulk_upload'
+        );
+        savedIds.add(item.localId);
+        savedCount += 1;
+      }
+      if (savedIds.size > 0) {
+        setPendingItems((prev) => prev.filter((p) => !savedIds.has(p.localId)));
+        setSyncMessage(
+          `Saved ${savedCount} ${filterVideos ? 'video(s)' : 'document(s)'} in sequence as ${
+            publishNow ? 'Published' : 'Draft'
+          }.`
+        );
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Bulk save failed.');
+    } finally {
+      setSavingBulkPending(false);
+    }
+  };
+
   const handleSaveExternalLink = async (publishNow: boolean, forceType?: MaterialType) => {
     if (!linkUrl.trim() || !linkTitle.trim() || !targetSubjectId || !targetChapterId) {
       setUploadError('Please select Curriculum, Class, Subject, Chapter, Title, and URL.');
@@ -797,6 +968,77 @@ export function OwnerPanelView() {
     setLinkDescription('');
     setLinkThumbUrl('');
     setSyncMessage(`Saved "${savedTitle}" as ${publishNow ? 'Published' : 'Draft'}.`);
+  };
+
+  const handleSaveBulkLinks = async (publishNow: boolean, forceVideo: boolean) => {
+    if (!targetSubjectId || !targetChapterId) {
+      setUploadError('Please select Curriculum, Class, Subject, and Chapter above first.');
+      return;
+    }
+    const validRows = bulkLinkPreview.filter((row) => row.title.trim() && /^https?:\/\//i.test(row.url));
+    if (validRows.length === 0) {
+      setUploadError('Paste at least one valid http/https link first.');
+      return;
+    }
+    setUploadError(null);
+    setSavingBulkLinks(true);
+    try {
+      const ch = chapters.find((c) => c.id === targetChapterId);
+      let count = 0;
+      for (const row of validRows) {
+        const rawUrl = row.url.trim();
+        const isDrive = isDriveUrl(rawUrl);
+        const isYt = rawUrl.includes('youtube.com') || rawUrl.includes('youtu.be');
+        const effectiveSourceType: SourceType = isDrive
+          ? 'google_drive'
+          : isYt
+          ? 'youtube'
+          : 'external_url';
+        const effectiveFileUrl = isDrive
+          ? extractDriveEmbedUrl(rawUrl) || rawUrl
+          : rawUrl;
+        const effectiveType: MaterialType = forceVideo ? 'video' : row.materialType;
+        const id = makeSafeId('mat');
+        await saveMaterial(
+          {
+            id,
+            curriculumId: targetCurriculum,
+            academicYear: targetYear,
+            classNumber: targetClass,
+            subjectId: targetSubjectId,
+            chapterId: targetChapterId,
+            chapterNumber: ch?.chapterNumber,
+            chapterName: ch?.name,
+            title: row.title.trim().slice(0, 195),
+            description: linkDescription.trim().slice(0, 3900),
+            materialType: effectiveType,
+            sourceType: effectiveSourceType,
+            fileUrl: effectiveFileUrl.slice(0, 995),
+            thumbnailUrl: linkThumbUrl.trim().slice(0, 995),
+            durationSeconds: effectiveType === 'video' ? Math.max(1, row.durationMin) * 60 : 0,
+            allowDownload: linkAllowDownload,
+            status: publishNow ? 'published' : 'draft',
+            ownerId: user.uid,
+          },
+          true,
+          'bulk_upload'
+        );
+        count += 1;
+      }
+      setBulkLinksText('');
+      setBulkLinkPreview([]);
+      setLinkDescription('');
+      setLinkThumbUrl('');
+      setSyncMessage(
+        `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} in sequence as ${
+          publishNow ? 'Published' : 'Draft'
+        }.`
+      );
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Bulk link import failed.');
+    } finally {
+      setSavingBulkLinks(false);
+    }
   };
 
   const handleThumbnailUpload = async (localId: string, file: File | null) => {
@@ -1042,18 +1284,84 @@ export function OwnerPanelView() {
     </div>
   );
 
-  // Reusable Pending Smart Upload Review Cards
+  // Reusable Pending Smart Upload Review Cards (Single & Bulk Queue Actions)
   const renderPendingCards = (filterVideos: boolean) => {
     const visiblePending = pendingItems.filter((p) =>
       filterVideos ? p.materialType === 'video' : p.materialType !== 'video'
     );
-    return visiblePending.map((item) => {
-      const itemSubjects = subjects.filter(
-        (s) => s.curriculumId === item.curriculumId && s.classNumber === item.classNumber
-      );
-      const itemChapters = chapters.filter((c) => c.subjectId === item.subjectId);
-      return (
-        <div key={item.localId} className="glass-card rounded-2xl p-5 space-y-4">
+    if (visiblePending.length === 0) return null;
+
+    return (
+      <div className="space-y-4">
+        <div className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 border border-[#45C8FF]/40">
+          <div>
+            <div className="text-sm font-semibold text-slate-900 dark:text-[#F5F7FF]">
+              {visiblePending.length} {filterVideos ? 'Video' : 'Document'}{' '}
+              {visiblePending.length === 1 ? 'File' : 'Files'} Ready to Save
+            </div>
+            <div className="text-xs text-slate-500 dark:text-[#A0A8BC]">
+              Save one by one below, or batch save / publish all {visiblePending.length} in sequence.
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            {visiblePending.length > 1 && (
+              <button
+                type="button"
+                disabled={savingBulkPending}
+                onClick={() => handleApplyTargetToAllPending(filterVideos)}
+                className="btn-3d px-3 min-h-[38px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer"
+              >
+                Apply Above Target to All
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={savingBulkPending}
+              onClick={() => void handleSaveAllPending(filterVideos, false)}
+              className="btn-3d px-3.5 min-h-[38px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer disabled:opacity-50"
+            >
+              {savingBulkPending ? 'Saving...' : `Save All Drafts (${visiblePending.length})`}
+            </button>
+            <button
+              type="button"
+              disabled={savingBulkPending}
+              onClick={() => void handleSaveAllPending(filterVideos, true)}
+              className="btn-3d btn-gradient-primary px-4 min-h-[38px] text-xs rounded-xl cursor-pointer disabled:opacity-50"
+            >
+              {savingBulkPending ? 'Publishing...' : `Publish All Now (${visiblePending.length})`}
+            </button>
+            <button
+              type="button"
+              disabled={savingBulkPending}
+              onClick={() => {
+                const toClear = pendingItems.filter((p) =>
+                  filterVideos ? p.materialType === 'video' : p.materialType !== 'video'
+                );
+                toClear.forEach((p) => {
+                  if (p.storageFileId.startsWith('cf_')) {
+                    void deleteCloudFileRecord(p.storageFileId).catch(() => {});
+                  }
+                });
+                setPendingItems((prev) =>
+                  prev.filter((p) =>
+                    filterVideos ? p.materialType !== 'video' : p.materialType === 'video'
+                  )
+                );
+              }}
+              className="px-2.5 min-h-[38px] text-xs text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+            >
+              Clear All
+            </button>
+          </div>
+        </div>
+
+        {visiblePending.map((item) => {
+          const itemSubjects = subjects.filter(
+            (s) => s.curriculumId === item.curriculumId && s.classNumber === item.classNumber
+          );
+          const itemChapters = chapters.filter((c) => c.subjectId === item.subjectId);
+          return (
+            <div key={item.localId} className="glass-card rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs text-slate-500 dark:text-[#A0A8BC] tabular-nums">
@@ -1065,7 +1373,12 @@ export function OwnerPanelView() {
             </div>
             <button
               type="button"
-              onClick={() => setPendingItems((prev) => prev.filter((p) => p.localId !== item.localId))}
+              onClick={() => {
+                if (item.storageFileId.startsWith('cf_')) {
+                  void deleteCloudFileRecord(item.storageFileId).catch(() => {});
+                }
+                setPendingItems((prev) => prev.filter((p) => p.localId !== item.localId));
+              }}
               className="text-xs text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
             >
               Discard
@@ -1233,7 +1546,9 @@ export function OwnerPanelView() {
           </div>
         </div>
       );
-    });
+        })}
+      </div>
+    );
   };
 
   // Reusable Material List + Search/Filter + Edit Modal
@@ -3931,10 +4246,10 @@ export function OwnerPanelView() {
                     ? driveProgress
                       ? `Uploading to Google Drive (${driveProgress.percent}%)...`
                       : `Uploading (${uploadProgress ?? 0}%)...`
-                    : 'Choose Video Files (500 MB – 1 GB+ MP4, MKV, MOV, WebM)'}
+                    : 'Choose 1 Video or Bulk Select Multiple Videos (up to 20 MP4, MKV, MOV, WebM)'}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-[#A0A8BC] mt-1">
-                  Directly upload large 500 MB or 1 GB lecture videos. Saved permanently in Google Drive cloud and streamable on any phone or laptop.
+                  Pick a single lecture or bulk-select multiple videos at once — sorted &amp; queued sequentially for continuous playback.
                 </div>
                 <input
                   type="file"
@@ -3946,78 +4261,220 @@ export function OwnerPanelView() {
                 />
               </label>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-[#4F8CFF]/15">
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
-                    YouTube URL or Google Drive Video Link *
-                  </label>
-                  <input
-                    type="url"
-                    value={linkUrl}
-                    onChange={(e) => setLinkUrl(e.target.value)}
-                    placeholder="https://www.youtube.com/... or https://drive.google.com/file/d/..."
-                    className={inputClass}
-                  />
-                  <p className="text-[11px] text-slate-500 dark:text-[#A0A8BC] mt-1">
-                    Paste any YouTube lesson URL or Google Drive shared file link. Both stream smoothly with full controls.
-                  </p>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Lesson Title *</label>
-                  <input
-                    type="text"
-                    value={linkTitle}
-                    onChange={(e) => setLinkTitle(e.target.value)}
-                    placeholder="e.g. Introduction to Polynomials Part 1"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Duration (minutes)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={linkDurationMin}
-                    onChange={(e) => setLinkDurationMin(Number(e.target.value))}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Thumbnail URL (optional)</label>
-                  <input
-                    type="url"
-                    value={linkThumbUrl}
-                    onChange={(e) => setLinkThumbUrl(e.target.value)}
-                    placeholder="https://..."
-                    className={inputClass}
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Description</label>
-                  <textarea
-                    rows={2}
-                    value={linkDescription}
-                    onChange={(e) => setLinkDescription(e.target.value)}
-                    className={textareaClass}
-                  />
-                </div>
-                <div className="md:col-span-2 flex flex-wrap justify-end gap-2">
+              <div className="space-y-4 pt-3 border-t border-slate-100 dark:border-[#4F8CFF]/15">
+                <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#070912]/80 rounded-xl border border-slate-200 dark:border-[#4F8CFF]/20 max-w-md">
                   <button
                     type="button"
-                    onClick={() => void handleSaveExternalLink(false, 'video')}
-                    className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer"
+                    onClick={() => setLinkEntryMode('single')}
+                    className={`flex-1 px-3 min-h-[34px] text-xs font-medium rounded-lg cursor-pointer ${
+                      linkEntryMode === 'single' ? 'btn-gradient-primary' : 'text-slate-600 dark:text-[#A0A8BC]'
+                    }`}
                   >
-                    Save Video Draft
+                    Single Video Link
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleSaveExternalLink(true, 'video')}
-                    className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer"
+                    onClick={() => setLinkEntryMode('bulk')}
+                    className={`flex-1 px-3 min-h-[34px] text-xs font-medium rounded-lg cursor-pointer ${
+                      linkEntryMode === 'bulk' ? 'btn-gradient-primary' : 'text-slate-600 dark:text-[#A0A8BC]'
+                    }`}
                   >
-                    <Link2 className="w-3.5 h-3.5" />
-                    Publish Video Lesson
+                    Bulk Add Video Links
                   </button>
                 </div>
+
+                {linkEntryMode === 'single' ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
+                        YouTube URL or Google Drive Video Link *
+                      </label>
+                      <input
+                        type="url"
+                        value={linkUrl}
+                        onChange={(e) => setLinkUrl(e.target.value)}
+                        placeholder="https://www.youtube.com/... or https://drive.google.com/file/d/..."
+                        className={inputClass}
+                      />
+                      <p className="text-[11px] text-slate-500 dark:text-[#A0A8BC] mt-1">
+                        Paste any YouTube lesson URL or Google Drive shared file link. Both stream smoothly with full controls.
+                      </p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Lesson Title *</label>
+                      <input
+                        type="text"
+                        value={linkTitle}
+                        onChange={(e) => setLinkTitle(e.target.value)}
+                        placeholder="e.g. Introduction to Polynomials Part 1"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Duration (minutes)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={linkDurationMin}
+                        onChange={(e) => setLinkDurationMin(Number(e.target.value))}
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Thumbnail URL (optional)</label>
+                      <input
+                        type="url"
+                        value={linkThumbUrl}
+                        onChange={(e) => setLinkThumbUrl(e.target.value)}
+                        placeholder="https://..."
+                        className={inputClass}
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Description</label>
+                      <textarea
+                        rows={2}
+                        value={linkDescription}
+                        onChange={(e) => setLinkDescription(e.target.value)}
+                        className={textareaClass}
+                      />
+                    </div>
+                    <div className="md:col-span-2 flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveExternalLink(false, 'video')}
+                        className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer"
+                      >
+                        Save Video Draft
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveExternalLink(true, 'video')}
+                        className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        Publish Video Lesson
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
+                          Auto Title Prefix (if URL-only)
+                        </label>
+                        <input
+                          type="text"
+                          value={bulkLinkTitlePrefix}
+                          onChange={(e) => setBulkLinkTitlePrefix(e.target.value)}
+                          placeholder="e.g. Part or Lesson"
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
+                          Start Numbering From
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={bulkLinkStartNum}
+                          onChange={(e) => setBulkLinkStartNum(Math.max(1, Number(e.target.value)))}
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
+                          Default Duration (min)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={linkDurationMin}
+                          onChange={(e) => setLinkDurationMin(Math.max(1, Number(e.target.value)))}
+                          className={inputClass}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
+                        Paste Video Links (one per line — URL or &ldquo;Title | URL&rdquo;)
+                      </label>
+                      <textarea
+                        rows={5}
+                        value={bulkLinksText}
+                        onChange={(e) => setBulkLinksText(e.target.value)}
+                        placeholder={`Part 1: Introduction | https://www.youtube.com/watch?v=...\nPart 2: Examples | https://www.youtube.com/watch?v=...\nhttps://drive.google.com/file/d/.../view`}
+                        className={textareaClass}
+                      />
+                    </div>
+
+                    {bulkLinkPreview.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-semibold text-slate-700 dark:text-[#F5F7FF]">
+                          Preview Queue ({bulkLinkPreview.length} videos will save in this exact order)
+                        </div>
+                        <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-[#4F8CFF]/20 divide-y divide-slate-100 dark:divide-[#4F8CFF]/15">
+                          {bulkLinkPreview.map((row, rIdx) => (
+                            <div key={row.id} className="p-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
+                              <span className="w-7 text-center font-semibold text-[#45C8FF] shrink-0 tabular-nums">
+                                {rIdx + 1}.
+                              </span>
+                              <input
+                                type="text"
+                                value={row.title}
+                                onChange={(e) =>
+                                  setBulkLinkPreview((prev) =>
+                                    prev.map((it) =>
+                                      it.id === row.id ? { ...it, title: e.target.value } : it
+                                    )
+                                  )
+                                }
+                                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded bg-white/70 dark:bg-[#070912]/60 border border-slate-200 dark:border-[#4F8CFF]/20 text-xs"
+                                placeholder="Lesson Title"
+                              />
+                              <span className="text-[11px] text-slate-500 dark:text-[#A0A8BC] truncate max-w-[200px]">
+                                {row.url}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBulkLinkPreview((prev) => prev.filter((it) => it.id !== row.id))
+                                }
+                                className="text-rose-500 hover:text-rose-400 px-1.5 cursor-pointer"
+                                aria-label="Remove row"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={savingBulkLinks || bulkLinkPreview.length === 0}
+                        onClick={() => void handleSaveBulkLinks(false, true)}
+                        className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer disabled:opacity-40"
+                      >
+                        {savingBulkLinks ? 'Saving...' : `Save All Drafts (${bulkLinkPreview.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingBulkLinks || bulkLinkPreview.length === 0}
+                        onClick={() => void handleSaveBulkLinks(true, true)}
+                        className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer disabled:opacity-40"
+                      >
+                        <ListPlus className="w-3.5 h-3.5" />
+                        {savingBulkLinks ? 'Publishing...' : `Publish All ${bulkLinkPreview.length} Videos`}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -4047,7 +4504,7 @@ export function OwnerPanelView() {
                   PDF Notes, Textbooks & Study Materials Manager
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-[#A0A8BC]">
-                  Upload PDF notes, textbooks, worksheets, question papers, revision notes, or assignments using Smart Auto Upload.
+                  Upload PDF notes, textbooks, worksheets, question papers, revision notes, or assignments — single or bulk.
                 </p>
               </div>
               <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#070912]/80 rounded-xl border border-slate-200 dark:border-[#4F8CFF]/20 w-full sm:w-auto">
@@ -4083,10 +4540,10 @@ export function OwnerPanelView() {
                 <div className="text-sm font-medium text-slate-900 dark:text-[#F5F7FF]">
                   {uploadingFiles
                     ? `Uploading permanently to Cloud Database (${uploadProgress ?? 0}%)...`
-                    : 'Choose PDF, Textbook, Worksheet, Question Paper, PPT, or Image Files'}
+                    : 'Choose 1 PDF or Bulk Select up to 20 PDFs, Textbooks, Worksheets & Notes'}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-[#A0A8BC] mt-1">
-                  Saved permanently across all devices (up to 45 MB per file, 20 files per batch) · Never auto-published until you review
+                  Saved permanently across all devices (up to 45 MB per file, 20 files per batch) · Batch Save &amp; Publish ready below
                 </div>
                 <input
                   type="file"
@@ -4097,75 +4554,242 @@ export function OwnerPanelView() {
                 />
               </label>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-[#4F8CFF]/15">
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Document / PDF URL *</label>
-                  <input
-                    type="url"
-                    value={linkUrl}
-                    onChange={(e) => setLinkUrl(e.target.value)}
-                    placeholder="https://..."
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Material Title *</label>
-                  <input
-                    type="text"
-                    value={linkTitle}
-                    onChange={(e) => setLinkTitle(e.target.value)}
-                    placeholder="e.g. Chapter 1 Revision Notes"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Material Type</label>
-                  <select
-                    value={linkType === 'video' ? 'pdf_note' : linkType}
-                    onChange={(e) => setLinkType(e.target.value as MaterialType)}
-                    className={inputClass}
-                  >
-                    {PDF_MATERIAL_TYPES.map((mt) => (
-                      <option key={mt} value={mt}>{MATERIAL_TYPE_LABELS[mt].en}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex items-end">
-                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-[#A0A8BC] min-h-[42px]">
-                    <input
-                      type="checkbox"
-                      checked={linkAllowDownload}
-                      onChange={(e) => setLinkAllowDownload(e.target.checked)}
-                    />
-                    Allow Student Download
-                  </label>
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Description</label>
-                  <textarea
-                    rows={2}
-                    value={linkDescription}
-                    onChange={(e) => setLinkDescription(e.target.value)}
-                    className={textareaClass}
-                  />
-                </div>
-                <div className="md:col-span-2 flex flex-wrap justify-end gap-2">
+              <div className="space-y-4 pt-3 border-t border-slate-100 dark:border-[#4F8CFF]/15">
+                <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#070912]/80 rounded-xl border border-slate-200 dark:border-[#4F8CFF]/20 max-w-md">
                   <button
                     type="button"
-                    onClick={() => void handleSaveExternalLink(false)}
-                    className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer"
+                    onClick={() => setLinkEntryMode('single')}
+                    className={`flex-1 px-3 min-h-[34px] text-xs font-medium rounded-lg cursor-pointer ${
+                      linkEntryMode === 'single' ? 'btn-gradient-primary' : 'text-slate-600 dark:text-[#A0A8BC]'
+                    }`}
                   >
-                    Save Material Draft
+                    Single PDF Link
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleSaveExternalLink(true)}
-                    className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer"
+                    onClick={() => setLinkEntryMode('bulk')}
+                    className={`flex-1 px-3 min-h-[34px] text-xs font-medium rounded-lg cursor-pointer ${
+                      linkEntryMode === 'bulk' ? 'btn-gradient-primary' : 'text-slate-600 dark:text-[#A0A8BC]'
+                    }`}
                   >
-                    <Link2 className="w-3.5 h-3.5" />
-                    Publish Material
+                    Bulk Add PDF Links
                   </button>
                 </div>
+
+                {linkEntryMode === 'single' ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Document / PDF URL *</label>
+                      <input
+                        type="url"
+                        value={linkUrl}
+                        onChange={(e) => setLinkUrl(e.target.value)}
+                        placeholder="https://..."
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Material Title *</label>
+                      <input
+                        type="text"
+                        value={linkTitle}
+                        onChange={(e) => setLinkTitle(e.target.value)}
+                        placeholder="e.g. Chapter 1 Revision Notes"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Material Type</label>
+                      <select
+                        value={linkType === 'video' ? 'pdf_note' : linkType}
+                        onChange={(e) => setLinkType(e.target.value as MaterialType)}
+                        className={inputClass}
+                      >
+                        {PDF_MATERIAL_TYPES.map((mt) => (
+                          <option key={mt} value={mt}>{MATERIAL_TYPE_LABELS[mt].en}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-end">
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-[#A0A8BC] min-h-[42px]">
+                        <input
+                          type="checkbox"
+                          checked={linkAllowDownload}
+                          onChange={(e) => setLinkAllowDownload(e.target.checked)}
+                        />
+                        Allow Student Download
+                      </label>
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">Description</label>
+                      <textarea
+                        rows={2}
+                        value={linkDescription}
+                        onChange={(e) => setLinkDescription(e.target.value)}
+                        className={textareaClass}
+                      />
+                    </div>
+                    <div className="md:col-span-2 flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveExternalLink(false)}
+                        className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer"
+                      >
+                        Save Material Draft
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveExternalLink(true)}
+                        className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        Publish Material
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
+                          Default Material Type
+                        </label>
+                        <select
+                          value={linkType === 'video' ? 'pdf_note' : linkType}
+                          onChange={(e) => setLinkType(e.target.value as MaterialType)}
+                          className={inputClass}
+                        >
+                          {PDF_MATERIAL_TYPES.map((mt) => (
+                            <option key={mt} value={mt}>{MATERIAL_TYPE_LABELS[mt].en}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
+                          Auto Title Prefix (if URL-only)
+                        </label>
+                        <input
+                          type="text"
+                          value={bulkLinkTitlePrefix}
+                          onChange={(e) => setBulkLinkTitlePrefix(e.target.value)}
+                          placeholder="e.g. Notes or Worksheet"
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
+                          Start Numbering From
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={bulkLinkStartNum}
+                          onChange={(e) => setBulkLinkStartNum(Math.max(1, Number(e.target.value)))}
+                          className={inputClass}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
+                        Paste PDF / Document Links (one per line — URL or &ldquo;Title | URL&rdquo;)
+                      </label>
+                      <textarea
+                        rows={5}
+                        value={bulkLinksText}
+                        onChange={(e) => setBulkLinksText(e.target.value)}
+                        placeholder={`Chapter 1 Notes | https://drive.google.com/file/d/.../view\nWorksheet 1 | https://example.com/worksheet1.pdf\nhttps://example.com/question-paper.pdf`}
+                        className={textareaClass}
+                      />
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-[#A0A8BC]">
+                      <input
+                        type="checkbox"
+                        checked={linkAllowDownload}
+                        onChange={(e) => setLinkAllowDownload(e.target.checked)}
+                      />
+                      Allow Student Download for all items
+                    </label>
+
+                    {bulkLinkPreview.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-semibold text-slate-700 dark:text-[#F5F7FF]">
+                          Preview Queue ({bulkLinkPreview.length} documents will save in this exact order)
+                        </div>
+                        <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-[#4F8CFF]/20 divide-y divide-slate-100 dark:divide-[#4F8CFF]/15">
+                          {bulkLinkPreview.map((row, rIdx) => (
+                            <div key={row.id} className="p-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
+                              <span className="w-7 text-center font-semibold text-[#45C8FF] shrink-0 tabular-nums">
+                                {rIdx + 1}.
+                              </span>
+                              <input
+                                type="text"
+                                value={row.title}
+                                onChange={(e) =>
+                                  setBulkLinkPreview((prev) =>
+                                    prev.map((it) =>
+                                      it.id === row.id ? { ...it, title: e.target.value } : it
+                                    )
+                                  )
+                                }
+                                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded bg-white/70 dark:bg-[#070912]/60 border border-slate-200 dark:border-[#4F8CFF]/20 text-xs"
+                                placeholder="Document Title"
+                              />
+                              <select
+                                value={row.materialType}
+                                onChange={(e) =>
+                                  setBulkLinkPreview((prev) =>
+                                    prev.map((it) =>
+                                      it.id === row.id
+                                        ? { ...it, materialType: e.target.value as MaterialType }
+                                        : it
+                                    )
+                                  )
+                                }
+                                className="px-2 py-1.5 rounded bg-white/70 dark:bg-[#070912]/60 border border-slate-200 dark:border-[#4F8CFF]/20 text-xs"
+                              >
+                                {PDF_MATERIAL_TYPES.map((mt) => (
+                                  <option key={mt} value={mt}>{MATERIAL_TYPE_LABELS[mt].en}</option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBulkLinkPreview((prev) => prev.filter((it) => it.id !== row.id))
+                                }
+                                className="text-rose-500 hover:text-rose-400 px-1.5 cursor-pointer"
+                                aria-label="Remove row"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={savingBulkLinks || bulkLinkPreview.length === 0}
+                        onClick={() => void handleSaveBulkLinks(false, false)}
+                        className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer disabled:opacity-40"
+                      >
+                        {savingBulkLinks ? 'Saving...' : `Save All Drafts (${bulkLinkPreview.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingBulkLinks || bulkLinkPreview.length === 0}
+                        onClick={() => void handleSaveBulkLinks(true, false)}
+                        className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer disabled:opacity-40"
+                      >
+                        <ListPlus className="w-3.5 h-3.5" />
+                        {savingBulkLinks ? 'Publishing...' : `Publish All ${bulkLinkPreview.length} Materials`}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

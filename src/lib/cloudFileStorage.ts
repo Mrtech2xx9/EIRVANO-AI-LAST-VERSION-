@@ -36,7 +36,23 @@ export interface UploadedCloudFileResult {
   fileUrl: string;
 }
 
+const MAX_CACHED_OBJECT_URLS = 4;
 const resolvedObjectUrlCache = new Map<string, Promise<string>>();
+const resolvedRawUrlMap = new Map<string, string>();
+
+function evictOldestCachedUrlIfNeeded(keepFileId: string): void {
+  if (resolvedObjectUrlCache.size < MAX_CACHED_OBJECT_URLS) return;
+  for (const oldestKey of resolvedObjectUrlCache.keys()) {
+    if (oldestKey === keepFileId) continue;
+    resolvedObjectUrlCache.delete(oldestKey);
+    const oldBlobUrl = resolvedRawUrlMap.get(oldestKey);
+    if (oldBlobUrl && oldBlobUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(oldBlobUrl);
+    }
+    resolvedRawUrlMap.delete(oldestKey);
+    if (resolvedObjectUrlCache.size < MAX_CACHED_OBJECT_URLS) break;
+  }
+}
 
 export function isCloudFileUrl(url?: string | null): boolean {
   return Boolean(url && url.startsWith(CLOUD_FILE_PREFIX));
@@ -168,7 +184,14 @@ export async function resolveCloudFileUrl(rawUrl?: string | null): Promise<strin
   if (!fileId) return '';
 
   const cached = resolvedObjectUrlCache.get(fileId);
-  if (cached) return cached;
+  if (cached) {
+    // Refresh LRU order
+    resolvedObjectUrlCache.delete(fileId);
+    resolvedObjectUrlCache.set(fileId, cached);
+    return cached;
+  }
+
+  evictOldestCachedUrlIfNeeded(fileId);
 
   const loadPromise = (async () => {
     try {
@@ -194,9 +217,12 @@ export async function resolveCloudFileUrl(rawUrl?: string | null): Promise<strin
       const blob = new Blob(byteParts as BlobPart[], {
         type: meta.mimeType || 'application/octet-stream',
       });
-      return URL.createObjectURL(blob);
+      const objectUrl = URL.createObjectURL(blob);
+      resolvedRawUrlMap.set(fileId, objectUrl);
+      return objectUrl;
     } catch (error) {
       resolvedObjectUrlCache.delete(fileId);
+      resolvedRawUrlMap.delete(fileId);
       throw error;
     }
   })();

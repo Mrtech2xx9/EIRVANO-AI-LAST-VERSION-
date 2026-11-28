@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ListVideo,
   Maximize2,
   Pause,
   Play,
+  SkipForward,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -13,20 +15,25 @@ import { useApp } from '../context/AppContext';
 import { useCloudFileUrl } from '../lib/cloudFileStorage';
 import { extractDriveEmbedUrl } from '../lib/googleDriveService';
 import { upsertStudentProgress } from '../lib/firestoreService';
+import { sortMaterialsSequentially } from '../lib/materialOrder';
 import { Material } from '../types';
 import { CloudMediaImg } from './CloudMediaImg';
 
-function extractYouTubeEmbedUrl(url: string): string | null {
+function extractYouTubeEmbedUrl(url: string, autoplay = false): string | null {
   try {
     const u = new URL(url);
+    const params = `rel=0&enablejsapi=1${autoplay ? '&autoplay=1' : ''}`;
     if (u.hostname.includes('youtu.be')) {
       const id = u.pathname.replace('/', '').trim();
-      return id ? `https://www.youtube.com/embed/${id}?rel=0` : null;
+      return id ? `https://www.youtube.com/embed/${id}?${params}` : null;
     }
     if (u.hostname.includes('youtube.com')) {
       const v = u.searchParams.get('v');
-      if (v) return `https://www.youtube.com/embed/${v}?rel=0`;
-      if (u.pathname.startsWith('/embed/')) return url;
+      if (v) return `https://www.youtube.com/embed/${v}?${params}`;
+      if (u.pathname.startsWith('/embed/')) {
+        const sep = url.includes('?') ? '&' : '?';
+        return `${url}${sep}enablejsapi=1${autoplay ? '&autoplay=1' : ''}`;
+      }
     }
   } catch {
     return null;
@@ -55,7 +62,9 @@ export function VideoLearningView() {
   } = useApp();
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
+  const shouldAutoPlayRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -63,10 +72,17 @@ export function VideoLearningView() {
   const [playbackRate, setPlaybackRate] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [autoPlayNext, setAutoPlayNext] = useState(true);
+  const [playlistScope, setPlaylistScope] = useState<'subject' | 'chapter'>('subject');
+  const [upNextCountdown, setUpNextCountdown] = useState<number | null>(null);
 
   const publishedVideos = useMemo(
-    () => materials.filter((m) => m.status === 'published' && m.materialType === 'video'),
-    [materials]
+    () =>
+      sortMaterialsSequentially(
+        materials.filter((m) => m.status === 'published' && m.materialType === 'video'),
+        chapters
+      ),
+    [materials, chapters]
   );
 
   const classSubjects = useMemo(
@@ -75,31 +91,42 @@ export function VideoLearningView() {
   );
 
   const subjectChapters = useMemo(
-    () => chapters.filter((c) => c.subjectId === selectedSubjectId),
+    () =>
+      chapters
+        .filter((c) => c.subjectId === selectedSubjectId)
+        .sort((a, b) => (a.chapterNumber ?? a.order ?? 0) - (b.chapterNumber ?? b.order ?? 0)),
     [chapters, selectedSubjectId]
   );
 
-  const chapterPlaylist = useMemo(() => {
-    const exact = publishedVideos.filter(
+  const subjectPlaylist = useMemo(() => {
+    const bySub = publishedVideos.filter(
       (v) =>
         v.curriculumId === selectedCurriculum &&
         v.classNumber === selectedClass &&
-        (!selectedSubjectId || v.subjectId === selectedSubjectId) &&
-        (!selectedChapterId || v.chapterId === selectedChapterId)
+        (!selectedSubjectId || v.subjectId === selectedSubjectId)
     );
-    return exact.length > 0
-      ? exact
+    return bySub.length > 0
+      ? bySub
       : publishedVideos.filter(
           (v) => v.curriculumId === selectedCurriculum && v.classNumber === selectedClass
         );
-  }, [publishedVideos, selectedCurriculum, selectedClass, selectedSubjectId, selectedChapterId]);
+  }, [publishedVideos, selectedCurriculum, selectedClass, selectedSubjectId]);
+
+  const chapterPlaylist = useMemo(() => {
+    const exact = subjectPlaylist.filter(
+      (v) => !selectedChapterId || v.chapterId === selectedChapterId
+    );
+    return exact.length > 0 ? exact : subjectPlaylist;
+  }, [subjectPlaylist, selectedChapterId]);
+
+  const activeQueue = playlistScope === 'chapter' ? chapterPlaylist : subjectPlaylist;
 
   const currentVideo: Material | null = useMemo(() => {
     if (activeVideoMaterial && publishedVideos.some((v) => v.id === activeVideoMaterial.id)) {
       return activeVideoMaterial;
     }
-    return chapterPlaylist[0] || publishedVideos[0] || null;
-  }, [activeVideoMaterial, chapterPlaylist, publishedVideos]);
+    return chapterPlaylist[0] || subjectPlaylist[0] || publishedVideos[0] || null;
+  }, [activeVideoMaterial, chapterPlaylist, subjectPlaylist, publishedVideos]);
 
   const progressMap = useMemo(
     () => new Map(studentProgress.map((p) => [p.materialId, p])),
@@ -119,11 +146,40 @@ export function VideoLearningView() {
       .slice(0, 6);
   }, [publishedVideos, currentVideo]);
 
-  const currentIdx = currentVideo ? chapterPlaylist.findIndex((v) => v.id === currentVideo.id) : -1;
-  const prevVideo = currentIdx > 0 ? chapterPlaylist[currentIdx - 1] : null;
-  const nextVideo = currentIdx >= 0 && currentIdx < chapterPlaylist.length - 1 ? chapterPlaylist[currentIdx + 1] : null;
+  const queueForNavigation = activeQueue.length > 0 ? activeQueue : publishedVideos;
+  const currentIdx = currentVideo ? queueForNavigation.findIndex((v) => v.id === currentVideo.id) : -1;
+  const prevVideo = currentIdx > 0 ? queueForNavigation[currentIdx - 1] : null;
+  const nextVideo =
+    currentIdx >= 0 && currentIdx < queueForNavigation.length - 1
+      ? queueForNavigation[currentIdx + 1]
+      : null;
 
-  const youtubeEmbed = currentVideo ? extractYouTubeEmbedUrl(currentVideo.fileUrl) : null;
+  const selectVideoAndSync = useCallback(
+    (vid: Material, autoPlay = false) => {
+      shouldAutoPlayRef.current = autoPlay;
+      setUpNextCountdown(null);
+      if (vid.curriculumId !== selectedCurriculum) setSelectedCurriculum(vid.curriculumId);
+      if (vid.classNumber !== selectedClass) setSelectedClass(vid.classNumber);
+      if (vid.subjectId && vid.subjectId !== selectedSubjectId) setSelectedSubjectId(vid.subjectId);
+      if (vid.chapterId && vid.chapterId !== selectedChapterId) setSelectedChapterId(vid.chapterId);
+      setActiveVideoMaterial(vid);
+    },
+    [
+      selectedCurriculum,
+      selectedClass,
+      selectedSubjectId,
+      selectedChapterId,
+      setSelectedCurriculum,
+      setSelectedClass,
+      setSelectedSubjectId,
+      setSelectedChapterId,
+      setActiveVideoMaterial,
+    ]
+  );
+
+  const youtubeEmbed = currentVideo
+    ? extractYouTubeEmbedUrl(currentVideo.fileUrl, shouldAutoPlayRef.current)
+    : null;
   const driveEmbed = currentVideo ? extractDriveEmbedUrl(currentVideo.fileUrl) : null;
   const embedVideoUrl = youtubeEmbed || driveEmbed;
 
@@ -138,7 +194,56 @@ export function VideoLearningView() {
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
+    setUpNextCountdown(null);
   }, [currentVideo?.id]);
+
+  const handleVideoFinished = useCallback(() => {
+    setIsPlaying(false);
+    if (user && currentVideo) {
+      void upsertStudentProgress(user.uid, currentVideo, {
+        completed: true,
+        lastPositionSeconds: Math.floor(duration || currentVideo.durationSeconds || 0),
+      });
+    }
+    if (autoPlayNext && nextVideo) {
+      setUpNextCountdown(3);
+    }
+  }, [user, currentVideo, duration, autoPlayNext, nextVideo]);
+
+  // Countdown timer for smooth automatic transition to the next video
+  useEffect(() => {
+    if (upNextCountdown === null) return;
+    if (upNextCountdown <= 0) {
+      if (nextVideo) {
+        selectVideoAndSync(nextVideo, true);
+      } else {
+        setUpNextCountdown(null);
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setUpNextCountdown((c) => (c !== null ? c - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [upNextCountdown, nextVideo, selectVideoAndSync]);
+
+  // Listen to YouTube IFrame postMessage playerState === 0 (ended) for automatic next-video playback
+  useEffect(() => {
+    if (!youtubeEmbed) return;
+    const onMessage = (event: MessageEvent) => {
+      if (!event.origin.includes('youtube.com')) return;
+      try {
+        const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        if (data?.event === 'infoDelivery' && data?.info?.playerState === 0) {
+          handleVideoFinished();
+        }
+      } catch {
+        // Ignore non-JSON postMessage events
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [youtubeEmbed, handleVideoFinished]);
 
   const lastSavedRef = useRef<number>(0);
   const handleTimeUpdate = () => {
@@ -288,13 +393,23 @@ export function VideoLearningView() {
           <div className="lg:col-span-8 space-y-4">
             <div
               ref={playerContainerRef}
-              className="bg-[#070912] -mx-3 sm:mx-0 rounded-none sm:rounded-2xl overflow-hidden border-y sm:border border-[#4F8CFF]/30 shadow-2xl"
+              className="relative bg-[#070912] -mx-3 sm:mx-0 rounded-none sm:rounded-2xl overflow-hidden border-y sm:border border-[#4F8CFF]/30 shadow-2xl"
             >
               {embedVideoUrl ? (
                 <div className="aspect-video w-full">
                   <iframe
+                    ref={iframeRef}
+                    key={currentVideo.id}
                     src={embedVideoUrl}
                     title={currentVideo.title}
+                    onLoad={() => {
+                      if (youtubeEmbed && iframeRef.current?.contentWindow) {
+                        iframeRef.current.contentWindow.postMessage(
+                          JSON.stringify({ event: 'listening', id: currentVideo.id }),
+                          '*'
+                        );
+                      }
+                    }}
                     className="w-full h-full"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                     allowFullScreen
@@ -312,6 +427,7 @@ export function VideoLearningView() {
                     ) : (
                       <video
                         ref={videoRef}
+                        key={currentVideo.id}
                         src={resolvedVideoUrl}
                         poster={resolvedPosterUrl || './src/assets/images/video_lecture_thumb_1795801510006.jpg'}
                         onLoadedMetadata={(e) => {
@@ -322,17 +438,15 @@ export function VideoLearningView() {
                           if (savedSec && savedSec > 5 && savedSec < (el.duration || Infinity)) {
                             el.currentTime = savedSec;
                           }
-                        }}
-                        onTimeUpdate={handleTimeUpdate}
-                        onEnded={() => {
-                          setIsPlaying(false);
-                          if (user) {
-                            void upsertStudentProgress(user.uid, currentVideo, {
-                              completed: true,
-                              lastPositionSeconds: Math.floor(duration),
-                            });
+                          if (shouldAutoPlayRef.current) {
+                            shouldAutoPlayRef.current = false;
+                            void el.play().then(() => setIsPlaying(true)).catch(() => {});
                           }
                         }}
+                        onTimeUpdate={handleTimeUpdate}
+                        onPlay={() => setIsPlaying(true)}
+                        onPause={() => setIsPlaying(false)}
+                        onEnded={handleVideoFinished}
                         playsInline
                         className="w-full h-full object-contain"
                         onClick={togglePlay}
@@ -412,15 +526,51 @@ export function VideoLearningView() {
                   </div>
                 </div>
               )}
+
+              {/* Up Next Auto-Play Countdown Overlay */}
+              {upNextCountdown !== null && nextVideo && (
+                <div className="absolute inset-0 z-20 bg-[#070912]/90 backdrop-blur-md flex items-center justify-center p-5">
+                  <div className="max-w-md w-full rounded-2xl border border-[#45C8FF]/40 bg-[#101526] p-5 text-center space-y-4 shadow-2xl">
+                    <div className="text-xs font-semibold tracking-wide text-[#45C8FF] uppercase">
+                      Up Next in {upNextCountdown}s
+                    </div>
+                    <h3 className="font-display text-base sm:text-lg font-bold text-[#F5F7FF] line-clamp-2">
+                      {nextVideo.title}
+                    </h3>
+                    <div className="text-xs text-[#A0A8BC]">
+                      Class {nextVideo.classNumber}
+                      {nextVideo.chapterName ? ` · ${nextVideo.chapterName}` : ''}
+                    </div>
+                    <div className="flex items-center justify-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setUpNextCountdown(null)}
+                        className="px-4 min-h-[40px] text-xs font-medium rounded-xl border border-white/15 text-[#A0A8BC] hover:text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectVideoAndSync(nextVideo, true)}
+                        className="btn-3d btn-gradient-primary inline-flex items-center gap-1.5 px-5 min-h-[40px] text-xs rounded-xl cursor-pointer"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                        Play Next Now
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* Video Metadata & Navigation Actions */}
+            {/* Video Metadata & Sequential Navigation Actions */}
             <div className="glass-card rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-1 min-w-0">
                   <div className="text-xs text-slate-500 dark:text-[#45C8FF]">
                     {currentVideo.curriculumId === 'kerala_scert' ? 'Kerala SCERT' : 'CBSE NCERT'} · Class {currentVideo.classNumber}
                     {currentVideo.chapterName ? ` · ${currentVideo.chapterName}` : ''}
+                    {currentIdx >= 0 ? ` · Lesson ${currentIdx + 1} of ${queueForNavigation.length}` : ''}
                   </div>
                   <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-[#F5F7FF]">
                     {currentVideo.title}
@@ -430,8 +580,20 @@ export function VideoLearningView() {
                 <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button
                     type="button"
+                    onClick={() => setAutoPlayNext((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3 min-h-[40px] text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
+                      autoPlayNext
+                        ? 'bg-sky-50 dark:bg-[#4F8CFF]/20 border-[#45C8FF]/50 text-sky-700 dark:text-[#45C8FF]'
+                        : 'border-slate-200 dark:border-white/15 text-slate-600 dark:text-[#A0A8BC]'
+                    }`}
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                    <span>Auto-Play: {autoPlayNext ? 'ON' : 'OFF'}</span>
+                  </button>
+                  <button
+                    type="button"
                     disabled={!prevVideo}
-                    onClick={() => prevVideo && setActiveVideoMaterial(prevVideo)}
+                    onClick={() => prevVideo && selectVideoAndSync(prevVideo, true)}
                     className="btn-3d inline-flex items-center justify-center gap-1 px-3 min-h-[40px] text-xs font-medium rounded-lg border border-slate-200 dark:border-[#4F8CFF]/30 text-slate-700 dark:text-[#F5F7FF] disabled:opacity-40 cursor-pointer"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
@@ -440,7 +602,7 @@ export function VideoLearningView() {
                   <button
                     type="button"
                     disabled={!nextVideo}
-                    onClick={() => nextVideo && setActiveVideoMaterial(nextVideo)}
+                    onClick={() => nextVideo && selectVideoAndSync(nextVideo, true)}
                     className="btn-3d inline-flex items-center justify-center gap-1 px-3 min-h-[40px] text-xs font-medium rounded-lg border border-slate-200 dark:border-[#4F8CFF]/30 text-slate-700 dark:text-[#F5F7FF] disabled:opacity-40 cursor-pointer"
                   >
                     Next
@@ -461,6 +623,27 @@ export function VideoLearningView() {
                 </div>
               </div>
 
+              {nextVideo && (
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#070912]/60 border border-slate-200/80 dark:border-[#4F8CFF]/20">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-medium text-sky-700 dark:text-[#45C8FF]">
+                      Next Lesson in Sequence
+                    </div>
+                    <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-[#F5F7FF] truncate">
+                      {nextVideo.title}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => selectVideoAndSync(nextVideo, true)}
+                    className="btn-3d btn-gradient-primary inline-flex items-center gap-1.5 px-4 min-h-[38px] text-xs rounded-lg shrink-0 cursor-pointer"
+                  >
+                    <span>Play Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {currentVideo.description && (
                 <p className="text-sm text-slate-600 dark:text-[#A0A8BC] leading-relaxed whitespace-pre-line">
                   {currentVideo.description}
@@ -472,23 +655,50 @@ export function VideoLearningView() {
           {/* Playlist & Related Videos Sidebar */}
           <div className="lg:col-span-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-5 sm:gap-6">
             <div className="glass-card rounded-2xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 dark:border-[#4F8CFF]/15 flex items-center justify-between">
-                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-[#F5F7FF]">
-                  Chapter Playlist
-                </h3>
-                <span className="text-xs text-slate-500 dark:text-[#45C8FF] tabular-nums">
-                  {chapterPlaylist.length} videos
-                </span>
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-[#4F8CFF]/15 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-[#F5F7FF] flex items-center gap-1.5">
+                    <ListVideo className="w-4 h-4 text-[#45C8FF]" />
+                    <span>Video Queue</span>
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-[#45C8FF] tabular-nums">
+                    {queueForNavigation.length} videos
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-[#070912]/70 border border-slate-200 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setPlaylistScope('subject')}
+                    className={`py-1.5 text-[11px] font-medium rounded-md cursor-pointer ${
+                      playlistScope === 'subject'
+                        ? 'bg-white dark:bg-[#4F8CFF]/25 text-slate-900 dark:text-[#45C8FF] shadow-sm'
+                        : 'text-slate-600 dark:text-[#A0A8BC]'
+                    }`}
+                  >
+                    Full Subject ({subjectPlaylist.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlaylistScope('chapter')}
+                    className={`py-1.5 text-[11px] font-medium rounded-md cursor-pointer ${
+                      playlistScope === 'chapter'
+                        ? 'bg-white dark:bg-[#4F8CFF]/25 text-slate-900 dark:text-[#45C8FF] shadow-sm'
+                        : 'text-slate-600 dark:text-[#A0A8BC]'
+                    }`}
+                  >
+                    This Chapter ({chapterPlaylist.length})
+                  </button>
+                </div>
               </div>
               <div className="divide-y divide-slate-100 dark:divide-[#4F8CFF]/15 max-h-[420px] overflow-y-auto">
-                {chapterPlaylist.map((vid, idx) => {
+                {queueForNavigation.map((vid, idx) => {
                   const active = vid.id === currentVideo.id;
                   const prog = progressMap.get(vid.id);
                   return (
                     <button
                       key={vid.id}
                       type="button"
-                      onClick={() => setActiveVideoMaterial(vid)}
+                      onClick={() => selectVideoAndSync(vid, true)}
                       className={`w-full text-left p-3 flex items-start gap-3 transition-colors cursor-pointer ${
                         active ? 'bg-sky-50 dark:bg-[#4F8CFF]/20' : 'hover:bg-slate-50 dark:hover:bg-[#171D30]/70'
                       }`}
@@ -504,6 +714,7 @@ export function VideoLearningView() {
                           {idx + 1}. {vid.title}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-[#A0A8BC] mt-1 tabular-nums">
+                          {vid.chapterName ? `${vid.chapterName} · ` : ''}
                           {vid.durationSeconds ? formatTime(vid.durationSeconds) : 'Video'}
                           {prog?.completed ? ' · Completed' : ''}
                         </div>
@@ -526,7 +737,7 @@ export function VideoLearningView() {
                     <button
                       key={vid.id}
                       type="button"
-                      onClick={() => setActiveVideoMaterial(vid)}
+                      onClick={() => selectVideoAndSync(vid, true)}
                       className="w-full text-left p-3 flex items-center gap-3 hover:bg-slate-50 dark:hover:bg-[#171D30]/70 cursor-pointer"
                     >
                       <Play className="w-4 h-4 text-[#45C8FF] shrink-0" />
