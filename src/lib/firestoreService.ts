@@ -260,7 +260,7 @@ export async function saveSiteSettingsRecord(
   try {
     const payload: Record<string, unknown> = {
       id: 'public',
-      siteName: (settings.siteName || 'Smart Study Hub').trim().slice(0, 120),
+      siteName: (settings.siteName || 'Smart Study Hub').trim().slice(0, 80) || 'Smart Study Hub',
       isPublic: true,
       updatedAt: serverTimestamp(),
     };
@@ -268,12 +268,12 @@ export async function saveSiteSettingsRecord(
       payload.logoUrl = settings.logoUrl.trim().slice(0, 1000);
     }
     if (settings.tagline !== undefined) {
-      payload.tagline = settings.tagline.trim().slice(0, 240);
+      payload.tagline = settings.tagline.trim().slice(0, 200);
     }
     if ((settings as SiteSettings).customAiUrl !== undefined && (settings as SiteSettings).customAiUrl !== null) {
       payload.customAiUrl = ((settings as SiteSettings).customAiUrl || '').trim().slice(0, 1000);
     }
-    await setDoc(doc(db, 'siteSettings', 'public'), payload, { merge: true });
+    await setDoc(doc(db, 'siteSettings', 'public'), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

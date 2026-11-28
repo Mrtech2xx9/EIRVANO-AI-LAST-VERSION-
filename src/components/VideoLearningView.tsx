@@ -313,7 +313,7 @@ export function VideoLearningView() {
                       <video
                         ref={videoRef}
                         src={resolvedVideoUrl}
-                        poster={resolvedPosterUrl || '/src/assets/images/video_lecture_thumb_1795801510006.jpg'}
+                        poster={resolvedPosterUrl || './src/assets/images/video_lecture_thumb_1795801510006.jpg'}
                         onLoadedMetadata={(e) => {
                           const el = e.currentTarget;
                           setDuration(el.duration || 0);
@@ -494,8 +494,8 @@ export function VideoLearningView() {
                       }`}
                     >
                       <CloudMediaImg
-                        src={vid.thumbnailUrl || '/src/assets/images/video_lecture_thumb_1795801510006.jpg'}
-                        fallbackSrc="/src/assets/images/video_lecture_thumb_1795801510006.jpg"
+                        src={vid.thumbnailUrl || './src/assets/images/video_lecture_thumb_1795801510006.jpg'}
+                        fallbackSrc="./src/assets/images/video_lecture_thumb_1795801510006.jpg"
                         alt={vid.title}
                         className="w-20 h-12 rounded object-cover shrink-0 bg-slate-800"
                       />

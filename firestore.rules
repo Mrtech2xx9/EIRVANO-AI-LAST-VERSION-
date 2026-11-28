@@ -364,12 +364,13 @@ service cloud.firestore {
 
     function isValidSiteSettings(data, settingId) {
       return data.keys().hasAll(['id', 'siteName', 'isPublic', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'siteName', 'logoUrl', 'tagline', 'isPublic', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'siteName', 'logoUrl', 'tagline', 'customAiUrl', 'isPublic', 'updatedAt'])
         && isValidId(data.id)
         && data.id == settingId
         && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 80
         && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 1000))
         && (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 200))
+        && (!('customAiUrl' in data) || (data.customAiUrl is string && data.customAiUrl.size() <= 1000))
         && data.isPublic is bool
         && data.updatedAt is timestamp;
     }

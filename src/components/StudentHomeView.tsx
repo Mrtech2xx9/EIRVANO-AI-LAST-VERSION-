@@ -411,8 +411,8 @@ export function StudentHomeView() {
                           >
                             <div className="aspect-video bg-slate-900 relative overflow-hidden">
                               <CloudMediaImg
-                                src={vid.thumbnailUrl || '/src/assets/images/video_lecture_thumb_1795801510006.jpg'}
-                                fallbackSrc="/src/assets/images/video_lecture_thumb_1795801510006.jpg"
+                                src={vid.thumbnailUrl || './src/assets/images/video_lecture_thumb_1795801510006.jpg'}
+                                fallbackSrc="./src/assets/images/video_lecture_thumb_1795801510006.jpg"
                                 alt={vid.title}
                                 className="w-full h-full object-cover"
                               />

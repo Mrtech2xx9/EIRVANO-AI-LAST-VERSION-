@@ -37,7 +37,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-sky-700 text-white hover:bg-sky-800 transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
-              Reload Application
+              Reload Website
             </button>
           </div>
         </div>

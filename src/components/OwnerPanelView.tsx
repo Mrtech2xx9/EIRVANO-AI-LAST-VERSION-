@@ -1881,7 +1881,7 @@ export function OwnerPanelView() {
               </div>
               <div className="md:col-span-2">
                 <label className="block text-xs font-medium text-slate-500 dark:text-[#A0A8BC] mb-1">
-                  Custom AI App URL (Your Created AI Link)
+                  Custom AI Website URL (Your Created AI Link)
                 </label>
                 <input
                   type="url"
@@ -1891,7 +1891,7 @@ export function OwnerPanelView() {
                   className={inputClass}
                 />
                 <p className="text-[11px] text-slate-500 dark:text-[#A0A8BC] mt-1">
-                  When students or you click the floating AI button or Navbar AI button, it opens your created AI app with an instant &ldquo;Back to Smart Study Hub&rdquo; button.
+                  When students or you click the floating AI widget, it opens your created AI website with an instant &ldquo;Back&rdquo; button.
                 </p>
               </div>
             </div>
@@ -1909,7 +1909,7 @@ export function OwnerPanelView() {
                       logoUrl: brandLogoUrl.trim(),
                       customAiUrl: customAiUrl.trim(),
                     });
-                    setSyncMessage('Website branding & Custom AI App URL updated globally.');
+                    setSyncMessage('Website branding & Custom AI URL updated globally.');
                   } finally {
                     setSavingBrand(false);
                   }

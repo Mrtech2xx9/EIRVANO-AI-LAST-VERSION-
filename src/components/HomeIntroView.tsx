@@ -146,7 +146,7 @@ export function HomeIntroView() {
           <div className="lg:col-span-5">
             <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 shadow-2xl aspect-[4/3] bg-slate-900">
               <img
-                src="/src/assets/images/hero_smart_study_1795801508609.jpg"
+                src="./src/assets/images/hero_smart_study_1795801508609.jpg"
                 alt="Organized study desk with textbooks, notebook, and warm study lamp"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
@@ -280,7 +280,7 @@ export function HomeIntroView() {
           >
             <div className="sm:col-span-5 h-48 sm:h-full bg-slate-100 dark:bg-[#101526]">
               <img
-                src="/src/assets/images/kerala_scert_cover_1795801508753.jpg"
+                src="./src/assets/images/kerala_scert_cover_1795801508753.jpg"
                 alt="Kerala State SCERT textbooks on wooden study desk"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
@@ -315,7 +315,7 @@ export function HomeIntroView() {
           >
             <div className="sm:col-span-5 h-48 sm:h-full bg-slate-100 dark:bg-[#101526]">
               <img
-                src="/src/assets/images/cbse_ncert_cover_1795801509895.jpg"
+                src="./src/assets/images/cbse_ncert_cover_1795801509895.jpg"
                 alt="CBSE NCERT mathematics and science textbooks"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
@@ -419,7 +419,7 @@ export function HomeIntroView() {
                   >
                     <div className="aspect-video bg-slate-900 relative overflow-hidden">
                       <img
-                        src="/src/assets/images/video_lecture_thumb_1795801510006.jpg"
+                        src="./src/assets/images/video_lecture_thumb_1795801510006.jpg"
                         alt={vid.title}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
