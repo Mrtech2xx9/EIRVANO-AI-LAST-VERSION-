@@ -177,9 +177,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   useEffect(() => {
-    if (siteSettings.siteName) {
-      document.title = `${siteSettings.siteName} — Classes 1–10 (Kerala SCERT & CBSE)`;
+    const titleBase = siteSettings.siteName || 'Smart Study Hub';
+    document.title = `${titleBase} — EIRVANO AI (Kerala SCERT & CBSE)`;
+    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.rel = 'canonical';
+      document.head.appendChild(canonicalLink);
     }
+    canonicalLink.href = canonicalUrl;
+
+    let ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (!ogUrl) {
+      ogUrl = document.createElement('meta');
+      ogUrl.setAttribute('property', 'og:url');
+      document.head.appendChild(ogUrl);
+    }
+    ogUrl.content = canonicalUrl;
   }, [siteSettings.siteName]);
 
   const toggleTheme = () => {
