@@ -67,6 +67,34 @@ const LOCAL_CHAPTERS_KEY = 'eirvano_local_chapters';
 const LOCAL_SUBJECTS_KEY = 'eirvano_local_subjects';
 const PENDING_SYNC_QUEUE_KEY = 'eirvano_pending_cloud_sync_queue';
 const DELETED_ENTITIES_KEY = 'eirvano_deleted_entities_v1';
+const REMOTE_CACHE_PREFIX = 'eirvano_remote_cache_v1_';
+
+function readRemoteCache<T>(key: string, fallback: T): T {
+  try {
+    if (typeof window === 'undefined') return fallback;
+    const raw = window.localStorage.getItem(`${REMOTE_CACHE_PREFIX}${key}`);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeRemoteCache<T>(key: string, value: T): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(`${REMOTE_CACHE_PREFIX}${key}`, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function getTestQuestionsOfflineCache(testId: string): TestQuestion[] {
+  return readRemoteCache<TestQuestion[]>(`test_questions_${testId}`, []);
+}
+
+export function saveTestQuestionsOfflineCache(testId: string, items: TestQuestion[]): void {
+  writeRemoteCache(`test_questions_${testId}`, items);
+}
 
 export type EntityCategory = 'material' | 'chapter' | 'subject';
 
@@ -604,6 +632,10 @@ export async function cleanupPlaceholderChapters(): Promise<number> {
 export function subscribeSiteSettings(
   onData: (settings: SiteSettings) => void
 ): Unsubscribe {
+  const cached = readRemoteCache<SiteSettings | null>('site_settings', null);
+  if (cached) {
+    onData(cached);
+  }
   const ref = doc(db, 'siteSettings', 'public');
   return onSnapshot(
     ref,
@@ -620,13 +652,15 @@ export function subscribeSiteSettings(
         if (!data.logoUrl || !data.logoUrl.trim()) {
           data.logoUrl = DEFAULT_SITE_SETTINGS.logoUrl;
         }
-        onData({ ...data, id: snap.id });
+        const resolved = { ...data, id: snap.id };
+        writeRemoteCache('site_settings', resolved);
+        onData(resolved);
       } else {
-        onData(DEFAULT_SITE_SETTINGS);
+        onData(cached || DEFAULT_SITE_SETTINGS);
       }
     },
     () => {
-      onData(DEFAULT_SITE_SETTINGS);
+      onData(cached || DEFAULT_SITE_SETTINGS);
     }
   );
 }
@@ -666,8 +700,8 @@ export function subscribePublicCollection<T extends { id: string }>(
   onData: (items: T[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
-  let remoteItems: T[] = [];
-  let remoteLoaded = false;
+  let remoteItems: T[] = readRemoteCache<T[]>(`col_${collectionName}`, []);
+  let remoteLoaded = remoteItems.length > 0;
 
   const emitMerged = () => {
     if (collectionName === 'subjects') {
@@ -718,9 +752,11 @@ export function subscribePublicCollection<T extends { id: string }>(
   const unsub = onSnapshot(
     q,
     (snap) => {
-      remoteItems = snap.docs.map((d) => ({ ...(d.data() as T), id: d.id }));
+      const docs = snap.docs.map((d) => ({ ...(d.data() as T), id: d.id }));
       if (!snap.metadata.fromCache || !snap.empty) {
+        remoteItems = docs;
         remoteLoaded = true;
+        writeRemoteCache(`col_${collectionName}`, docs);
       }
       emitMerged();
     },
@@ -745,8 +781,8 @@ export function subscribeMaterials(
   isOwner: boolean,
   onData: (items: Material[]) => void
 ): Unsubscribe {
-  let remoteItems: Material[] = [];
-  let remoteLoaded = false;
+  let remoteItems: Material[] = readRemoteCache<Material[]>('materials', []);
+  let remoteLoaded = remoteItems.length > 0;
 
   const emitMerged = () => {
     const map = new Map<string, Material>();
@@ -797,9 +833,11 @@ export function subscribeMaterials(
   const unsub = onSnapshot(
     q,
     (snap) => {
-      remoteItems = snap.docs.map((d) => ({ ...(d.data() as Material), id: d.id }));
+      const docs = snap.docs.map((d) => ({ ...(d.data() as Material), id: d.id }));
       if (!snap.metadata.fromCache || !snap.empty) {
+        remoteItems = docs;
         remoteLoaded = true;
+        writeRemoteCache('materials', docs);
       }
       emitMerged();
     },
@@ -823,23 +861,32 @@ export function subscribeTests(
   isOwner: boolean,
   onData: (items: Test[]) => void
 ): Unsubscribe {
+  const cached = readRemoteCache<Test[]>('tests', []);
+  if (cached.length > 0) {
+    onData(isOwner ? cached : cached.filter((t) => t.status === 'published'));
+  }
+
   const q = isOwner
     ? collection(db, 'tests')
     : query(collection(db, 'tests'), where('status', '==', 'published'));
   return onSnapshot(
     q,
     (snap) => {
-      onData(snap.docs.map((d) => ({ ...(d.data() as Test), id: d.id })));
+      const items = snap.docs.map((d) => ({ ...(d.data() as Test), id: d.id }));
+      if (!snap.metadata.fromCache || !snap.empty) {
+        writeRemoteCache('tests', items);
+        onData(items);
+      } else if (cached.length === 0) {
+        onData(items);
+      }
     },
     (error) => {
       if (isQuotaExhaustedError(error)) {
         markQuotaExhausted();
         return;
       }
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'tests');
-      } catch {
-        // Logged by handleFirestoreError
+      if (cached.length > 0) {
+        onData(isOwner ? cached : cached.filter((t) => t.status === 'published'));
       }
     }
   );
@@ -849,8 +896,8 @@ export function subscribeChapters(
   isOwner: boolean,
   onData: (items: Chapter[]) => void
 ): Unsubscribe {
-  let remoteItems: Chapter[] = [];
-  let remoteLoaded = false;
+  let remoteItems: Chapter[] = readRemoteCache<Chapter[]>('chapters', []);
+  let remoteLoaded = remoteItems.length > 0;
 
   const emitMerged = () => {
     const map = new Map<string, Chapter>();
@@ -901,9 +948,11 @@ export function subscribeChapters(
   const unsub = onSnapshot(
     q,
     (snap) => {
-      remoteItems = snap.docs.map((d) => ({ ...(d.data() as Chapter), id: d.id }));
+      const docs = snap.docs.map((d) => ({ ...(d.data() as Chapter), id: d.id }));
       if (!snap.metadata.fromCache || !snap.empty) {
+        remoteItems = docs;
         remoteLoaded = true;
+        writeRemoteCache('chapters', docs);
       }
       emitMerged();
     },
@@ -928,6 +977,12 @@ export function subscribeTestQuestions(
   isOwner: boolean,
   onData: (items: TestQuestion[]) => void
 ): Unsubscribe {
+  const cached = getTestQuestionsOfflineCache(testId);
+  if (cached.length > 0) {
+    const list = isOwner ? cached : cached.filter((item) => item.status === 'published');
+    onData([...list].sort((a, b) => a.order - b.order));
+  }
+
   const q = isOwner
     ? query(collection(db, 'testQuestions'), where('testId', '==', testId))
     : query(
@@ -940,13 +995,17 @@ export function subscribeTestQuestions(
     (snap) => {
       const items = snap.docs.map((d) => ({ ...(d.data() as TestQuestion), id: d.id }));
       items.sort((a, b) => a.order - b.order);
-      onData(items);
+      if (!snap.metadata.fromCache || items.length > 0) {
+        saveTestQuestionsOfflineCache(testId, items);
+        onData(items);
+      } else if (cached.length === 0) {
+        onData(items);
+      }
     },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'testQuestions');
-      } catch {
-        // Logged by handleFirestoreError
+    () => {
+      if (cached.length > 0) {
+        const list = isOwner ? cached : cached.filter((item) => item.status === 'published');
+        onData([...list].sort((a, b) => a.order - b.order));
       }
     }
   );
@@ -1052,16 +1111,31 @@ export function subscribeTestAttempts(
   uid: string,
   onData: (items: TestAttempt[]) => void
 ): Unsubscribe {
+  try {
+    const raw = window.localStorage.getItem(`eirvano_attempts_${uid}`);
+    if (raw) {
+      onData(JSON.parse(raw) as TestAttempt[]);
+    }
+  } catch {
+    // ignore
+  }
+
   return onSnapshot(
     collection(db, 'users', uid, 'testAttempts'),
     (snap) => {
-      onData(snap.docs.map((d) => ({ ...(d.data() as TestAttempt), id: d.id })));
+      const items = snap.docs.map((d) => ({ ...(d.data() as TestAttempt), id: d.id }));
+      if (!snap.metadata.fromCache || items.length > 0) {
+        try {
+          window.localStorage.setItem(`eirvano_attempts_${uid}`, JSON.stringify(items.slice(0, 100)));
+        } catch {
+          // ignore
+        }
+        onData(items);
+      }
     },
     (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, `users/${uid}/testAttempts`);
-      } catch {
-        // Logged by handleFirestoreError
+      if (isQuotaExhaustedError(error)) {
+        markQuotaExhausted();
       }
     }
   );
@@ -1972,7 +2046,7 @@ export async function upsertStudentProgress(
     return;
   }
 
-  if (isQuotaExhausted()) return;
+  if (isQuotaExhausted() || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
 
   const path = `users/${uid}/progress/${material.id}`;
   const ref = doc(db, 'users', uid, 'progress', material.id);
@@ -2023,7 +2097,7 @@ export async function toggleCompletedChapter(uid: string, chapter: Chapter, mark
     // ignore
   }
 
-  if (isQuotaExhausted()) return;
+  if (isQuotaExhausted() || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
 
   const path = `users/${uid}/completedChapters/${chapter.id}`;
   const ref = doc(db, 'users', uid, 'completedChapters', chapter.id);
@@ -2067,7 +2141,7 @@ export async function submitTestAttemptRecord(uid: string, attempt: Omit<TestAtt
     // ignore
   }
 
-  if (isQuotaExhausted()) return attemptId;
+  if (isQuotaExhausted() || (typeof navigator !== 'undefined' && !navigator.onLine)) return attemptId;
 
   const path = `users/${uid}/testAttempts/${attemptId}`;
   try {

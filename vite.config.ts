@@ -54,8 +54,42 @@ export default defineConfig(({command}) => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          navigateFallback: 'index.html',
+          navigateFallbackDenylist: [/^\/api\//],
+          globPatterns: ['**/*.{js,mjs,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2,json}'],
           runtimeCaching: [
+            {
+              urlPattern: /\/api\/storage\/files\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'eirvano-storage-files',
+                rangeRequests: true,
+                expiration: {
+                  maxEntries: 200,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200, 206],
+                },
+              },
+            },
+            {
+              urlPattern: /\/(?:assets|src\/assets)\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'eirvano-static-media',
+                expiration: {
+                  maxEntries: 200,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -78,6 +112,27 @@ export default defineConfig(({command}) => {
                 expiration: {
                   maxEntries: 10,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: ({ url }) =>
+                url.protocol === 'https:' &&
+                !url.hostname.includes('firestore.googleapis.com') &&
+                !url.hostname.includes('identitytoolkit.googleapis.com') &&
+                !url.hostname.includes('securetoken.googleapis.com') &&
+                !url.hostname.includes('youtube.com') &&
+                !url.hostname.includes('googlevideo.com') &&
+                /\.(?:png|jpg|jpeg|webp|svg|gif|pdf)(?:\?.*)?$/i.test(url.pathname),
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'eirvano-external-media',
+                expiration: {
+                  maxEntries: 200,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

@@ -18,6 +18,8 @@ import { isCloudFileUrl, useCloudFileUrl } from '../lib/cloudFileStorage';
 import { extractDriveDownloadUrl, extractDriveViewUrl, isDriveUrl } from '../lib/googleDriveService';
 import { upsertStudentProgress } from '../lib/firestoreService';
 import { sortMaterialsSequentially } from '../lib/materialOrder';
+import { syncAllAppContentForOffline } from '../lib/offlineSync';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { MATERIAL_TYPE_LABELS, Material, MaterialType } from '../types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -62,6 +64,9 @@ export function PdfLibraryView() {
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfSearchQuery, setPdfSearchQuery] = useState('');
   const [searchMatches, setSearchMatches] = useState<number[]>([]);
+  const [savingOffline, setSavingOffline] = useState(false);
+  const [offlineSavedNote, setOfflineSavedNote] = useState<string | null>(null);
+  const isOnline = useOnlineStatus();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewerRef = useRef<HTMLDivElement | null>(null);
@@ -312,14 +317,57 @@ export function PdfLibraryView() {
       {/* Main Split: Document Shelf & Built-In PDF Viewer */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-4 glass-card rounded-2xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-[#4F8CFF]/15 flex items-center justify-between">
-            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-[#F5F7FF]">
-              Study Library
-            </h2>
-            <span className="text-xs text-slate-500 dark:text-[#45C8FF] tabular-nums">
-              {filteredDocs.length} files
-            </span>
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-[#4F8CFF]/15 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-[#F5F7FF]">
+                Study Library
+              </h2>
+              <span className="text-[11px] text-slate-500 dark:text-[#45C8FF] tabular-nums">
+                {filteredDocs.length} files
+              </span>
+            </div>
+            {isOnline && publishedDocs.length > 0 && (
+              <button
+                type="button"
+                disabled={savingOffline}
+                onClick={async () => {
+                  setSavingOffline(true);
+                  setOfflineSavedNote(null);
+                  try {
+                    const res = await syncAllAppContentForOffline({
+                      materials: publishedDocs,
+                      tests: [],
+                      includeVideos: false,
+                    });
+                    setOfflineSavedNote(
+                      language === 'ml'
+                        ? `${res.cachedFiles} ഫയലുകൾ ഓഫ്‌ലൈനിലേക്ക് സേവ് ചെയ്തു`
+                        : `${res.cachedFiles} files ready offline`
+                    );
+                  } finally {
+                    setSavingOffline(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-[#45C8FF] text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>
+                  {savingOffline
+                    ? language === 'ml'
+                      ? 'സേവ് ചെയ്യുന്നു...'
+                      : 'Saving...'
+                    : language === 'ml'
+                    ? 'ഓഫ്‌ലൈൻ സേവ്'
+                    : 'Save Offline'}
+                </span>
+              </button>
+            )}
           </div>
+          {offlineSavedNote && (
+            <div className="px-4 py-2 text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 border-b border-emerald-200 dark:border-emerald-500/20">
+              {offlineSavedNote}
+            </div>
+          )}
           {filteredDocs.length === 0 ? (
             <div className="p-6 text-center text-sm text-slate-500 dark:text-[#A0A8BC]">
               No published documents match this filter yet.
@@ -557,6 +605,19 @@ export function PdfLibraryView() {
                   <div className="py-20 text-sm text-[#45C8FF]">Loading document from permanent cloud storage...</div>
                 ) : cloudFileError ? (
                   <div className="py-20 text-sm text-rose-500 text-center">{cloudFileError}</div>
+                ) : !isOnline && isDriveUrl(resolvedDocUrl) ? (
+                  <div className="py-16 px-4 text-center space-y-2 max-w-md">
+                    <p className="text-sm font-semibold text-slate-800 dark:text-[#F5F7FF]">
+                      {language === 'ml'
+                        ? 'ഈ Google Drive ഫയൽ ഓൺലൈനിൽ മാത്രമേ തുറക്കാനാകൂ'
+                        : 'This external Google Drive link requires internet access'}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-[#A0A8BC]">
+                      {language === 'ml'
+                        ? 'അപ്‌ലോഡ് ചെയ്ത PDF-കളും സേവ് ചെയ്ത ഫയലുകളും ഓഫ്‌ലൈൻ മോഡിൽ ലഭ്യമാണ്.'
+                        : 'Uploaded PDFs and cached library documents remain readable in Offline Mode.'}
+                    </p>
+                  </div>
                 ) : isPdfFile ? (
                   loadingPdf ? (
                     <div className="py-20 text-sm text-[#A0A8BC]">Loading PDF document...</div>

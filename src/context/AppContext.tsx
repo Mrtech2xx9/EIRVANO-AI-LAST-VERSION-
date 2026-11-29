@@ -16,6 +16,7 @@ import {
   syncUserOnSignIn,
   updateUserPreferences,
 } from '../lib/firestoreService';
+import { scheduleAutoWarmOfflineContent } from '../lib/offlineSync';
 import {
   DEFAULT_ACADEMIC_YEAR,
   DEFAULT_SITE_SETTINGS,
@@ -309,6 +310,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       uTests();
     };
   }, [isOwner]);
+
+  // Background offline warm-up for PDFs, docs, thumbnails & test questions
+  useEffect(() => {
+    if (materials.length > 0 || tests.length > 0) {
+      scheduleAutoWarmOfflineContent(materials, tests);
+    }
+  }, [materials, tests]);
 
   // Owner upload history subscription
   useEffect(() => {

@@ -12,6 +12,7 @@ import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { GlobalFloatingAiButton } from './components/GlobalFloatingAiButton';
 import { CustomAiModal } from './components/CustomAiModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 const ClassSelectView = lazy(() =>
   import('./components/ClassSelectView').then((m) => ({ default: m.ClassSelectView }))
@@ -107,6 +108,9 @@ function AppShell() {
                 <p className="text-sm text-slate-600 dark:text-[#A0A8BC] leading-relaxed max-w-md">
                   Discover EIRVANO AI, your intelligent AI assistant for answering questions, learning, creativity, and everyday tasks, alongside Classes 1–10 Kerala SCERT &amp; CBSE NCERT resources.
                 </p>
+                <div className="pt-1">
+                  <PWAInstallButton allowInInstalledMode />
+                </div>
               </div>
 
               <div className="md:col-span-3 space-y-3">

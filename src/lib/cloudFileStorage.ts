@@ -36,9 +36,63 @@ export interface UploadedCloudFileResult {
   fileUrl: string;
 }
 
-const MAX_CACHED_OBJECT_URLS = 4;
+const MAX_CACHED_OBJECT_URLS = 8;
+const OFFLINE_CLOUDFILE_CACHE = 'eirvano-offline-cloudfiles-v1';
 const resolvedObjectUrlCache = new Map<string, Promise<string>>();
 const resolvedRawUrlMap = new Map<string, string>();
+
+function offlineCloudFileCacheKey(fileId: string): string {
+  return `https://eirvano-offline.local/cloudfiles/${encodeURIComponent(fileId)}`;
+}
+
+async function readCloudBlobFromCache(fileId: string): Promise<Blob | null> {
+  try {
+    if (typeof window === 'undefined' || !('caches' in window)) return null;
+    const cache = await window.caches.open(OFFLINE_CLOUDFILE_CACHE);
+    const resp = await cache.match(offlineCloudFileCacheKey(fileId));
+    if (!resp) return null;
+    return await resp.blob();
+  } catch {
+    return null;
+  }
+}
+
+async function writeCloudBlobToCache(fileId: string, blob: Blob, fileName?: string): Promise<void> {
+  try {
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    const cache = await window.caches.open(OFFLINE_CLOUDFILE_CACHE);
+    const headers = new Headers({
+      'Content-Type': blob.type || 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(fileName || fileId),
+    });
+    await cache.put(offlineCloudFileCacheKey(fileId), new Response(blob, { headers }));
+  } catch {
+    // Ignore CacheStorage quota errors
+  }
+}
+
+async function removeCloudBlobFromCache(fileId: string): Promise<void> {
+  try {
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    const cache = await window.caches.open(OFFLINE_CLOUDFILE_CACHE);
+    await cache.delete(offlineCloudFileCacheKey(fileId));
+  } catch {
+    // ignore
+  }
+}
+
+export async function isCloudFileCachedOffline(rawUrl?: string | null): Promise<boolean> {
+  const fileId = extractCloudFileId(rawUrl);
+  if (!fileId) return false;
+  try {
+    if (typeof window === 'undefined' || !('caches' in window)) return false;
+    const cache = await window.caches.open(OFFLINE_CLOUDFILE_CACHE);
+    const match = await cache.match(offlineCloudFileCacheKey(fileId));
+    return Boolean(match);
+  } catch {
+    return false;
+  }
+}
 
 function evictOldestCachedUrlIfNeeded(keepFileId: string): void {
   if (resolvedObjectUrlCache.size < MAX_CACHED_OBJECT_URLS) return;
@@ -214,6 +268,15 @@ export async function resolveCloudFileUrl(rawUrl?: string | null): Promise<strin
 
   const loadPromise = (async () => {
     try {
+      // 1. Check persistent browser CacheStorage first (works instantaneously offline & online)
+      const cachedBlob = await readCloudBlobFromCache(fileId);
+      if (cachedBlob && cachedBlob.size > 0) {
+        const objectUrl = URL.createObjectURL(cachedBlob);
+        resolvedRawUrlMap.set(fileId, objectUrl);
+        return objectUrl;
+      }
+
+      // 2. Load metadata & chunks from Firestore (also backed by IndexedDB offline cache if visited before)
       const metaSnap = await getDoc(doc(db, 'cloudFiles', fileId));
       if (!metaSnap.exists()) {
         throw new Error('Cloud file record no longer exists.');
@@ -236,6 +299,7 @@ export async function resolveCloudFileUrl(rawUrl?: string | null): Promise<strin
       const blob = new Blob(byteParts as BlobPart[], {
         type: meta.mimeType || 'application/octet-stream',
       });
+      await writeCloudBlobToCache(fileId, blob, meta.fileName);
       const objectUrl = URL.createObjectURL(blob);
       resolvedRawUrlMap.set(fileId, objectUrl);
       return objectUrl;
@@ -315,6 +379,7 @@ export async function deleteCloudFileRecord(fileId: string): Promise<void> {
     batch.delete(doc(db, 'cloudFiles', fileId));
     await batch.commit();
     resolvedObjectUrlCache.delete(fileId);
+    await removeCloudBlobFromCache(fileId);
   } catch (error) {
     if (isQuotaExhaustedError(error)) {
       markQuotaExhausted();

@@ -18,6 +18,7 @@ import { upsertStudentProgress } from '../lib/firestoreService';
 import { sortMaterialsSequentially } from '../lib/materialOrder';
 import { Material } from '../types';
 import { CloudMediaImg } from './CloudMediaImg';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 function extractYouTubeEmbedUrl(url: string, autoplay = false): string | null {
   try {
@@ -60,6 +61,7 @@ export function VideoLearningView() {
     setActiveVideoMaterial,
     signInWithGoogle,
   } = useApp();
+  const isOnline = useOnlineStatus();
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -396,25 +398,36 @@ export function VideoLearningView() {
               className="relative bg-[#070912] -mx-3 sm:mx-0 rounded-none sm:rounded-2xl overflow-hidden border-y sm:border border-[#4F8CFF]/30 shadow-2xl"
             >
               {embedVideoUrl ? (
-                <div className="aspect-video w-full">
-                  <iframe
-                    ref={iframeRef}
-                    key={currentVideo.id}
-                    src={embedVideoUrl}
-                    title={currentVideo.title}
-                    onLoad={() => {
-                      if (youtubeEmbed && iframeRef.current?.contentWindow) {
-                        iframeRef.current.contentWindow.postMessage(
-                          JSON.stringify({ event: 'listening', id: currentVideo.id }),
-                          '*'
-                        );
-                      }
-                    }}
-                    className="w-full h-full"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                    allowFullScreen
-                  />
-                </div>
+                isOnline ? (
+                  <div className="aspect-video w-full">
+                    <iframe
+                      ref={iframeRef}
+                      key={currentVideo.id}
+                      src={embedVideoUrl}
+                      title={currentVideo.title}
+                      onLoad={() => {
+                        if (youtubeEmbed && iframeRef.current?.contentWindow) {
+                          iframeRef.current.contentWindow.postMessage(
+                            JSON.stringify({ event: 'listening', id: currentVideo.id }),
+                            '*'
+                          );
+                        }
+                      }}
+                      className="w-full h-full"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                      allowFullScreen
+                    />
+                  </div>
+                ) : (
+                  <div className="aspect-video w-full flex flex-col items-center justify-center p-6 text-center bg-[#070912] space-y-2">
+                    <h3 className="font-display text-base font-semibold text-[#F5F7FF]">
+                      {currentVideo.title}
+                    </h3>
+                    <p className="text-xs text-[#A0A8BC] max-w-md leading-relaxed">
+                      YouTube / Google Drive streaming requires an internet connection. Uploaded study videos saved offline and all cached PDF notes &amp; tests work in Offline Mode.
+                    </p>
+                  </div>
+                )
               ) : (
                 <div>
                   <div className="aspect-video w-full bg-black relative flex items-center justify-center">

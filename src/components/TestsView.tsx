@@ -105,7 +105,8 @@ export function TestsView() {
   }, [activeTestToTake?.id, submittedAttempt, questions.length]);
 
   const handleStartTest = async (test: Test) => {
-    if (!user) {
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    if (!user && isOnline) {
       await signInWithGoogle();
       return;
     }
@@ -174,13 +175,11 @@ export function TestsView() {
         timeSpentSeconds,
       };
 
-      if (user) {
-        await submitTestAttemptRecord(user.uid, attemptObj);
-      }
+      await submitTestAttemptRecord(user?.uid || 'guest_offline', attemptObj);
 
       setSubmittedAttempt({
         ...attemptObj,
-        uid: user?.uid || 'guest',
+        uid: user?.uid || 'guest_offline',
       });
     } finally {
       setSubmitting(false);
