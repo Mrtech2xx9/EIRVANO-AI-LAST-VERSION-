@@ -27,6 +27,7 @@ export function StudentHomeView() {
     selectedCurriculum,
     selectedYear,
     selectedClass,
+    setSelectedClass,
     selectedSubjectId,
     setSelectedSubjectId,
     selectedChapterId,
@@ -265,13 +266,30 @@ export function StudentHomeView() {
 
         <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
           <select
+            aria-label="Switch class"
+            value={selectedClass}
+            onChange={(e) => {
+              setSelectedClass(Number(e.target.value));
+              setSelectedSubjectId('');
+              setSelectedChapterId('');
+            }}
+            className="w-full sm:w-32 min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-[#4F8CFF]/30 bg-slate-50 dark:bg-[#070912]/80 text-slate-900 dark:text-[#F5F7FF]"
+          >
+            {Array.from({ length: 10 }, (_, idx) => idx + 1).map((cls) => (
+              <option key={cls} value={cls}>
+                Class {cls}
+              </option>
+            ))}
+          </select>
+
+          <select
             aria-label="Switch subject"
             value={activeSubject?.id || ''}
             onChange={(e) => {
               setSelectedSubjectId(e.target.value);
               setSelectedChapterId('');
             }}
-            className="w-full sm:w-56 min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-[#4F8CFF]/30 bg-slate-50 dark:bg-[#070912]/80 text-slate-900 dark:text-[#F5F7FF]"
+            className="w-full sm:w-52 min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-[#4F8CFF]/30 bg-slate-50 dark:bg-[#070912]/80 text-slate-900 dark:text-[#F5F7FF]"
           >
             {classSubjects.length === 0 ? (
               <option value="">No subjects added yet</option>

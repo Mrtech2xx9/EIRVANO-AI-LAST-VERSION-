@@ -94,9 +94,12 @@ import {
   extractDriveEmbedUrl,
   hasDriveAuthorization,
   isDriveUrl,
+  makeDriveFilePublic,
+  makeMultipleDriveFilesPublic,
   requestDriveAuthorization,
   uploadLargeVideoToGoogleDrive,
 } from '../lib/googleDriveService';
+import { isQuotaExhausted } from '../lib/firebase';
 
 type OwnerTab =
   | 'overview'
@@ -257,6 +260,8 @@ export function OwnerPanelView() {
   const [driveProgress, setDriveProgress] = useState<DriveUploadProgress | null>(null);
   const [authorizingDrive, setAuthorizingDrive] = useState(false);
   const [driveConnected, setDriveConnected] = useState<boolean>(() => hasDriveAuthorization());
+  const [sharingDriveFiles, setSharingDriveFiles] = useState(false);
+  const [driveShareStatus, setDriveShareStatus] = useState<string | null>(null);
   const [pendingItems, setPendingItems] = useState<PendingUploadItem[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
@@ -301,14 +306,51 @@ export function OwnerPanelView() {
   const handleConnectGoogleDrive = async () => {
     setAuthorizingDrive(true);
     setActionError(null);
+    setUploadError(null);
     try {
       await requestDriveAuthorization();
       setDriveConnected(true);
-      setSyncMessage('Google Drive connected! 500 MB to 1 GB+ videos will now upload directly with resumable streaming.');
+      setSyncMessage('Google Drive connected! Uploads and pasted Drive links will automatically be shared publicly for all students.');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Google Drive authorization failed');
     } finally {
       setAuthorizingDrive(false);
+    }
+  };
+
+  const driveMaterialsList = useMemo(
+    () => materials.filter((m) => m.sourceType === 'google_drive' || isDriveUrl(m.fileUrl)),
+    [materials]
+  );
+
+  const handleAutoShareAllDriveFiles = async () => {
+    if (driveMaterialsList.length === 0) return;
+    setSharingDriveFiles(true);
+    setDriveShareStatus(null);
+    setUploadError(null);
+    try {
+      const res = await makeMultipleDriveFilesPublic(driveMaterialsList, (done, total) => {
+        setDriveShareStatus(`Sharing Drive files (${done}/${total})...`);
+      });
+      setDriveConnected(hasDriveAuthorization());
+      if (res.failedCount === 0) {
+        setSyncMessage(
+          `✓ All ${res.updatedCount} Google Drive file(s) are now Public ("Anyone with the link")! Students can open them immediately without requesting access.`
+        );
+        setDriveShareStatus(`✓ Auto-shared ${res.updatedCount}/${res.updatedCount} Drive files publicly.`);
+      } else {
+        setSyncMessage(
+          `Updated ${res.updatedCount} Drive file(s). ${res.failedCount} could not be updated (check ownership in Google Drive).`
+        );
+        setDriveShareStatus(`Updated ${res.updatedCount}, skipped ${res.failedCount}.`);
+        if (res.errors.length > 0) {
+          setUploadError(res.errors[0]);
+        }
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Could not update Google Drive permissions.');
+    } finally {
+      setSharingDriveFiles(false);
     }
   };
 
@@ -746,8 +788,8 @@ export function OwnerPanelView() {
           sourceType: SourceType;
         };
 
-        if (file.size > MAX_DIRECT_CLOUD_UPLOAD_BYTES) {
-          // Large file (> 10 MB): Upload directly to Google Drive via Resumable Upload
+        if (file.size > MAX_DIRECT_CLOUD_UPLOAD_BYTES || isQuotaExhausted() || driveConnected) {
+          // Upload directly to Google Drive & automatically share publicly with students
           const driveRes = await uploadLargeVideoToGoogleDrive({
             file,
             title: file.name.replace(/\.[^.]+$/, ''),
@@ -1138,12 +1180,22 @@ export function OwnerPanelView() {
       true,
       'upload'
     );
+    let autoSharedNote = '';
+    if (isDrive && hasDriveAuthorization()) {
+      const shareRes = await makeDriveFilePublic(linkUrl);
+      if (shareRes.success) {
+        autoSharedNote = ' & auto-shared publicly in Google Drive';
+      }
+    } else if (isDrive && !hasDriveAuthorization()) {
+      autoSharedNote = ' (Tip: Connect Google Drive above & click Auto-Share so students do not get Request Access)';
+    }
+
     const savedTitle = linkTitle.trim();
     setLinkUrl('');
     setLinkTitle('');
     setLinkDescription('');
     setLinkThumbUrl('');
-    setSyncMessage(`Saved "${savedTitle}" as ${publishNow ? 'Published' : 'Draft'}.`);
+    setSyncMessage(`Saved "${savedTitle}" as ${publishNow ? 'Published' : 'Draft'}${autoSharedNote}.`);
   };
 
   const handleSaveBulkLinks = async (publishNow: boolean, forceVideo: boolean) => {
@@ -1213,26 +1265,35 @@ export function OwnerPanelView() {
           true,
           'bulk_upload'
         );
+        if (isDrive && hasDriveAuthorization()) {
+          await makeDriveFilePublic(rawUrl);
+        }
         count += 1;
       }
       setBulkLinksText('');
       setBulkLinkPreview([]);
       setLinkDescription('');
       setLinkThumbUrl('');
+      const hasDriveLinks = validRows.some((r) => isDriveUrl(r.url));
+      const driveSuffix = hasDriveLinks
+        ? hasDriveAuthorization()
+          ? ' (Google Drive files auto-shared publicly!)'
+          : ' (Tip: Click "Auto-Share All Drive Files" above so students can open without Request Access!)'
+        : '';
       const queueLen = getPendingSyncQueue().length;
       if (queueLen > 0) {
         setSyncMessage(
-          `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'}! Saved locally and queued for automatic cloud sync.`
+          `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'}! Saved locally and queued for automatic cloud sync.${driveSuffix}`
         );
       } else {
         setSyncMessage(
           bulkChapterAssignMode === 'sequential_chapters'
             ? `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} into sequential Chapters (1 → 2 → 3...) as ${
                 publishNow ? 'Published' : 'Draft'
-              }.`
+              }.${driveSuffix}`
             : `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} as ${
                 publishNow ? 'Published' : 'Draft'
-              }.`
+              }.${driveSuffix}`
         );
       }
     } catch (err) {
@@ -4391,16 +4452,16 @@ export function OwnerPanelView() {
 
             {renderTargetSelector()}
 
-            {/* GOOGLE DRIVE 500 MB – 1 GB+ CLOUD STREAMING BANNER */}
+            {/* GOOGLE DRIVE AUTO-SHARE & CLOUD STREAMING BANNER */}
             <div className="p-3.5 sm:p-4 rounded-xl border border-sky-500/30 bg-sky-500/10 backdrop-blur-sm flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start sm:items-center gap-2.5">
                 <div className="p-2 rounded-lg bg-sky-500/20 text-sky-400 shrink-0">
                   <HardDrive className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-[#F5F7FF]">
-                      Google Drive 500 MB – 1 GB+ Cloud Streaming
+                      Google Drive Auto-Share & 1 GB+ Cloud
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${
@@ -4414,30 +4475,44 @@ export function OwnerPanelView() {
                           driveConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
                         }`}
                       />
-                      {driveConnected ? 'Connected & Ready' : 'Authorization Needed'}
+                      {driveConnected ? 'Connected & Auto-Sharing' : 'Connect to Auto-Share'}
                     </span>
                   </div>
                   <p className="text-[11px] sm:text-xs text-slate-600 dark:text-[#A0A8BC] mt-0.5">
-                    Upload large 500 MB, 1 GB, or 2 GB full-length videos directly. Students stream permanently across all mobiles, tablets, and laptops.
+                    Files uploaded or linked from Google Drive automatically become public ("Anyone with the link") so students never hit Request Access.
                   </p>
+                  {driveShareStatus && (
+                    <p className="text-[11px] font-medium text-emerald-500 mt-1">{driveShareStatus}</p>
+                  )}
                 </div>
               </div>
 
-              {!driveConnected ? (
-                <button
-                  type="button"
-                  onClick={() => void handleConnectGoogleDrive()}
-                  disabled={authorizingDrive}
-                  className="btn-3d btn-gradient-primary w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[38px] text-xs rounded-xl cursor-pointer"
-                >
-                  <HardDrive className="w-3.5 h-3.5" />
-                  {authorizingDrive ? 'Connecting Drive...' : 'Connect Google Drive'}
-                </button>
-              ) : (
-                <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium hidden sm:flex items-center gap-1">
-                  ✓ High-Speed Resumable Streaming Active
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                {driveMaterialsList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoShareAllDriveFiles()}
+                    disabled={sharingDriveFiles}
+                    className="btn-3d px-3 min-h-[38px] text-xs font-medium rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/25 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 flex-1 sm:flex-none"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    {sharingDriveFiles
+                      ? 'Auto-Sharing...'
+                      : `Auto-Share All ${driveMaterialsList.length} Drive Files`}
+                  </button>
+                )}
+                {!driveConnected && (
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectGoogleDrive()}
+                    disabled={authorizingDrive}
+                    className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[38px] text-xs rounded-xl cursor-pointer"
+                  >
+                    <HardDrive className="w-3.5 h-3.5" />
+                    {authorizingDrive ? 'Connecting Drive...' : 'Connect Google Drive'}
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* LIVE RESUMABLE UPLOAD PROGRESS BAR */}
@@ -4833,6 +4908,69 @@ export function OwnerPanelView() {
             </div>
 
             {renderTargetSelector()}
+
+            {/* GOOGLE DRIVE AUTO-SHARE BANNER IN PDF TAB */}
+            <div className="p-3.5 sm:p-4 rounded-xl border border-sky-500/30 bg-sky-500/10 backdrop-blur-sm flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-sky-500/20 text-sky-400 shrink-0">
+                  <HardDrive className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-[#F5F7FF]">
+                      Google Drive Auto-Share for PDFs
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                        driveConnected
+                          ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
+                          : 'bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          driveConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                        }`}
+                      />
+                      {driveConnected ? 'Connected & Auto-Sharing' : 'Connect to Auto-Share'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-slate-600 dark:text-[#A0A8BC] mt-0.5">
+                    PDFs uploaded or linked from Google Drive automatically become public so every student opens them immediately without Request Access.
+                  </p>
+                  {driveShareStatus && (
+                    <p className="text-[11px] font-medium text-emerald-500 mt-1">{driveShareStatus}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                {driveMaterialsList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoShareAllDriveFiles()}
+                    disabled={sharingDriveFiles}
+                    className="btn-3d px-3 min-h-[38px] text-xs font-medium rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/25 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 flex-1 sm:flex-none"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    {sharingDriveFiles
+                      ? 'Auto-Sharing...'
+                      : `Auto-Share All ${driveMaterialsList.length} Drive Files`}
+                  </button>
+                )}
+                {!driveConnected && (
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectGoogleDrive()}
+                    disabled={authorizingDrive}
+                    className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[38px] text-xs rounded-xl cursor-pointer"
+                  >
+                    <HardDrive className="w-3.5 h-3.5" />
+                    {authorizingDrive ? 'Connecting Drive...' : 'Connect Google Drive'}
+                  </button>
+                )}
+              </div>
+            </div>
 
             {uploadMode === 'file' ? (
               <label className="block border-2 border-dashed border-slate-300 dark:border-[#4F8CFF]/35 rounded-xl p-6 sm:p-8 text-center hover:border-[#45C8FF] transition-colors cursor-pointer bg-slate-50/40 dark:bg-[#070912]/50">

@@ -48,6 +48,11 @@ import {
   SEED_CLASSES,
   SEED_CURRICULA,
 } from '../data/curriculumSeed';
+import {
+  BUNDLED_CHAPTERS,
+  BUNDLED_MATERIALS,
+  BUNDLED_SUBJECTS,
+} from '../data/bundledCurriculumData';
 
 export function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -376,7 +381,7 @@ export async function syncUserOnSignIn(params: {
     displayName: params.displayName || 'Student',
     role: isOwnerUser ? 'owner' : 'student',
     preferredCurriculum: 'kerala_scert',
-    preferredClass: 8,
+    preferredClass: 10,
     language: 'en',
   };
 
@@ -403,7 +408,7 @@ export async function syncUserOnSignIn(params: {
       displayName: (params.displayName || 'Student').slice(0, 120),
       role: isOwnerUser ? 'owner' : 'student',
       preferredCurriculum: 'kerala_scert',
-      preferredClass: 8,
+      preferredClass: 10,
       language: 'en',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -610,10 +615,26 @@ export function subscribePublicCollection<T extends { id: string }>(
   onError?: (err: Error) => void
 ): Unsubscribe {
   let remoteItems: T[] = [];
+  let remoteLoaded = false;
 
   const emitMerged = () => {
     if (collectionName === 'subjects') {
       const map = new Map<string, T>();
+      if (!remoteLoaded || remoteItems.length === 0) {
+        BUNDLED_SUBJECTS.forEach((s) => map.set(s.id, s as unknown as T));
+      } else {
+        const populatedClassKeys = new Set(
+          remoteItems.map((item) => {
+            const sub = item as unknown as Subject;
+            return `${sub.curriculumId}_${sub.classNumber}`;
+          })
+        );
+        BUNDLED_SUBJECTS.forEach((s) => {
+          if (!populatedClassKeys.has(`${s.curriculumId}_${s.classNumber}`)) {
+            map.set(s.id, s as unknown as T);
+          }
+        });
+      }
       remoteItems.forEach((s) => map.set(s.id, s));
       const local = getLocalSubjects() as unknown as T[];
       local.forEach((s) => map.set(s.id, s));
@@ -645,6 +666,9 @@ export function subscribePublicCollection<T extends { id: string }>(
     q,
     (snap) => {
       remoteItems = snap.docs.map((d) => ({ ...(d.data() as T), id: d.id }));
+      if (!snap.metadata.fromCache || !snap.empty) {
+        remoteLoaded = true;
+      }
       emitMerged();
     },
     (error) => {
@@ -669,9 +693,20 @@ export function subscribeMaterials(
   onData: (items: Material[]) => void
 ): Unsubscribe {
   let remoteItems: Material[] = [];
+  let remoteLoaded = false;
 
   const emitMerged = () => {
     const map = new Map<string, Material>();
+    if (!remoteLoaded || remoteItems.length === 0) {
+      BUNDLED_MATERIALS.forEach((m) => map.set(m.id, m));
+    } else {
+      const populatedSubjects = new Set(remoteItems.map((m) => m.subjectId));
+      BUNDLED_MATERIALS.forEach((m) => {
+        if (!populatedSubjects.has(m.subjectId)) {
+          map.set(m.id, m);
+        }
+      });
+    }
     remoteItems.forEach((m) => map.set(m.id, m));
     const local = getLocalMaterials();
     local.forEach((m) => map.set(m.id, m));
@@ -709,6 +744,9 @@ export function subscribeMaterials(
     q,
     (snap) => {
       remoteItems = snap.docs.map((d) => ({ ...(d.data() as Material), id: d.id }));
+      if (!snap.metadata.fromCache || !snap.empty) {
+        remoteLoaded = true;
+      }
       emitMerged();
     },
     (error) => {
@@ -740,6 +778,10 @@ export function subscribeTests(
       onData(snap.docs.map((d) => ({ ...(d.data() as Test), id: d.id })));
     },
     (error) => {
+      if (isQuotaExhaustedError(error)) {
+        markQuotaExhausted();
+        return;
+      }
       try {
         handleFirestoreError(error, OperationType.LIST, 'tests');
       } catch {
@@ -754,9 +796,20 @@ export function subscribeChapters(
   onData: (items: Chapter[]) => void
 ): Unsubscribe {
   let remoteItems: Chapter[] = [];
+  let remoteLoaded = false;
 
   const emitMerged = () => {
     const map = new Map<string, Chapter>();
+    if (!remoteLoaded || remoteItems.length === 0) {
+      BUNDLED_CHAPTERS.forEach((c) => map.set(c.id, c));
+    } else {
+      const populatedSubjects = new Set(remoteItems.map((c) => c.subjectId));
+      BUNDLED_CHAPTERS.forEach((c) => {
+        if (!populatedSubjects.has(c.subjectId)) {
+          map.set(c.id, c);
+        }
+      });
+    }
     remoteItems.forEach((c) => map.set(c.id, c));
     const local = getLocalChapters();
     local.forEach((c) => map.set(c.id, c));
@@ -794,6 +847,9 @@ export function subscribeChapters(
     q,
     (snap) => {
       remoteItems = snap.docs.map((d) => ({ ...(d.data() as Chapter), id: d.id }));
+      if (!snap.metadata.fromCache || !snap.empty) {
+        remoteLoaded = true;
+      }
       emitMerged();
     },
     (error) => {

@@ -114,7 +114,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return 'dark';
   });
 
-  const [language, setLanguageState] = useState<LanguageCode>('en');
+  const [language, setLanguageState] = useState<LanguageCode>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem('eirvano_lang');
+      if (saved === 'en' || saved === 'ml') return saved;
+    }
+    return 'en';
+  });
   const [route, setRouteState] = useState<AppRoute>('home');
 
   const setRoute = (nextRoute: AppRoute) => {
@@ -124,9 +130,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const [selectedCurriculum, setSelectedCurriculumState] = useState<CurriculumId>('kerala_scert');
+  const [selectedCurriculum, setSelectedCurriculumState] = useState<CurriculumId>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem('eirvano_curriculum');
+      if (saved === 'kerala_scert' || saved === 'cbse_ncert') return saved;
+    }
+    return 'kerala_scert';
+  });
   const [selectedYear, setSelectedYear] = useState<string>(DEFAULT_ACADEMIC_YEAR);
-  const [selectedClass, setSelectedClassState] = useState<number>(8);
+  const [selectedClass, setSelectedClassState] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const raw = window.localStorage.getItem('eirvano_class');
+      const parsed = raw ? parseInt(raw, 10) : NaN;
+      if (!isNaN(parsed) && parsed >= 1 && parsed <= 10) return parsed;
+    }
+    return 10;
+  });
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
   const [selectedChapterId, setSelectedChapterId] = useState<string>('');
 
@@ -237,9 +256,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             emailVerified: currentUser.emailVerified,
           });
           setUserProfile(profile);
-          setLanguageState(profile.language || 'en');
-          setSelectedCurriculumState(profile.preferredCurriculum || 'kerala_scert');
-          setSelectedClassState(profile.preferredClass || 8);
+          if (typeof window !== 'undefined') {
+            if (!window.localStorage.getItem('eirvano_lang') && profile.language) {
+              setLanguageState(profile.language);
+            }
+            if (!window.localStorage.getItem('eirvano_curriculum') && profile.preferredCurriculum) {
+              setSelectedCurriculumState(profile.preferredCurriculum);
+            }
+            if (!window.localStorage.getItem('eirvano_class') && profile.preferredClass) {
+              setSelectedClassState(profile.preferredClass);
+            }
+          }
         } catch (err) {
           console.error('Failed to sync profile:', err);
         }
@@ -363,6 +390,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setLanguage = (lang: LanguageCode) => {
     setLanguageState(lang);
+    try {
+      window.localStorage.setItem('eirvano_lang', lang);
+    } catch {
+      // ignore
+    }
     if (user) {
       void updateUserPreferences(user.uid, { language: lang });
     }
@@ -370,6 +402,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setSelectedCurriculum = (id: CurriculumId) => {
     setSelectedCurriculumState(id);
+    try {
+      window.localStorage.setItem('eirvano_curriculum', id);
+    } catch {
+      // ignore
+    }
     if (user) {
       void updateUserPreferences(user.uid, { preferredCurriculum: id });
     }
@@ -377,16 +414,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const setSelectedClass = (cls: number) => {
     setSelectedClassState(cls);
+    try {
+      window.localStorage.setItem('eirvano_class', String(cls));
+    } catch {
+      // ignore
+    }
     if (user) {
       void updateUserPreferences(user.uid, { preferredClass: cls });
     }
   };
 
   const signInWithGoogle = async () => {
-    const result = await signInWithPopup(auth, googleProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential?.accessToken) {
-      setDriveAccessToken(credential.accessToken);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        setDriveAccessToken(credential.accessToken);
+      }
+    } catch (err) {
+      console.warn('Google sign-in skipped or unavailable on this origin:', err instanceof Error ? err.message : err);
     }
   };
 

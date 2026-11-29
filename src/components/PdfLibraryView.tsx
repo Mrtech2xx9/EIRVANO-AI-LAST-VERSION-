@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ExternalLink,
   FileText,
   Maximize2,
   Search,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isCloudFileUrl, useCloudFileUrl } from '../lib/cloudFileStorage';
+import { extractDriveDownloadUrl, extractDriveViewUrl, isDriveUrl } from '../lib/googleDriveService';
 import { upsertStudentProgress } from '../lib/firestoreService';
 import { sortMaterialsSequentially } from '../lib/materialOrder';
 import { MATERIAL_TYPE_LABELS, Material, MaterialType } from '../types';
@@ -495,18 +497,34 @@ export function PdfLibraryView() {
                   )}
 
                   {activeDoc.allowDownload && resolvedDocUrl && (
-                    <a
-                      href={
-                        !isCloudFileUrl(activeDoc.fileUrl) && activeDoc.storageFileId
-                          ? `${resolvedDocUrl}?download=1`
-                          : resolvedDocUrl
-                      }
-                      download={activeDoc.fileName || `${activeDoc.title}.pdf`}
-                      className="btn-3d btn-gradient-primary inline-flex items-center gap-1.5 px-3 min-h-[40px] text-xs rounded-lg"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Download
-                    </a>
+                    <>
+                      {isDriveUrl(resolvedDocUrl) && extractDriveViewUrl(resolvedDocUrl) && (
+                        <a
+                          href={extractDriveViewUrl(resolvedDocUrl) || resolvedDocUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 min-h-[40px] text-xs font-medium rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-[#45C8FF] hover:bg-sky-500/20"
+                          title="Open in Google Drive / Save to My Drive"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Save to Drive</span>
+                        </a>
+                      )}
+                      <a
+                        href={
+                          isDriveUrl(resolvedDocUrl)
+                            ? extractDriveDownloadUrl(resolvedDocUrl) || resolvedDocUrl
+                            : !isCloudFileUrl(activeDoc.fileUrl) && activeDoc.storageFileId
+                            ? `${resolvedDocUrl}?download=1`
+                            : resolvedDocUrl
+                        }
+                        download={activeDoc.fileName || `${activeDoc.title}.pdf`}
+                        className="btn-3d btn-gradient-primary inline-flex items-center gap-1.5 px-3 min-h-[40px] text-xs rounded-lg"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Download
+                      </a>
+                    </>
                   )}
                 </div>
               </div>
