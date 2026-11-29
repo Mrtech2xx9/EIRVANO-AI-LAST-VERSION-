@@ -3,7 +3,6 @@ import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, User 
 import { auth, googleProvider, OWNER_EMAIL } from '../lib/firebase';
 import { setDriveAccessToken } from '../lib/googleDriveService';
 import {
-  cleanupPlaceholderChapters,
   seedCurriculumToFirestoreIfNeeded,
   subscribeChapters,
   subscribeCompletedChapters,
@@ -241,19 +240,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setLanguageState(profile.language || 'en');
           setSelectedCurriculumState(profile.preferredCurriculum || 'kerala_scert');
           setSelectedClassState(profile.preferredClass || 8);
-
-          if (currentUser.emailVerified && currentUser.email.toLowerCase() === OWNER_EMAIL.toLowerCase()) {
-            const alreadySynced =
-              typeof window !== 'undefined' &&
-              window.sessionStorage.getItem('eirvano_startup_sync_done') === '1';
-            if (!alreadySynced) {
-              if (typeof window !== 'undefined') {
-                window.sessionStorage.setItem('eirvano_startup_sync_done', '1');
-              }
-              await seedCurriculumToFirestoreIfNeeded();
-              await cleanupPlaceholderChapters();
-            }
-          }
         } catch (err) {
           console.error('Failed to sync profile:', err);
         }
@@ -370,9 +356,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const matchingChapters = chapters.filter((ch) => ch.subjectId === selectedSubjectId);
-    if (matchingChapters.length > 0 && !matchingChapters.some((ch) => ch.id === selectedChapterId)) {
-      setSelectedChapterId(matchingChapters[0].id);
-    } else if (matchingChapters.length === 0 && selectedChapterId !== '') {
+    if (selectedChapterId && !matchingChapters.some((ch) => ch.id === selectedChapterId)) {
       setSelectedChapterId('');
     }
   }, [selectedSubjectId, chapters, selectedChapterId]);

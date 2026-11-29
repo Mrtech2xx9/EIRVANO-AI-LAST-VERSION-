@@ -12,7 +12,7 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, isQuotaExhausted, markQuotaExhausted, OperationType } from './firebase';
 
 export const CLOUD_FILE_PREFIX = 'cloudfile://';
 export const MAX_DIRECT_CLOUD_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB safe ceiling for free-tier Firestore daily write units
@@ -94,6 +94,11 @@ export async function uploadFileToFirestoreCloud(
   ownerUid: string,
   onProgress?: (percent: number) => void
 ): Promise<UploadedCloudFileResult> {
+  if (isQuotaExhausted()) {
+    throw new Error(
+      'Firestore daily write quota reached (resets at Pacific midnight). Please use YouTube or Google Drive links for your videos/PDFs instead.'
+    );
+  }
   if (file.size === 0) {
     throw new Error(`"${file.name}" is empty (0 bytes).`);
   }
@@ -125,6 +130,7 @@ export async function uploadFileToFirestoreCloud(
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     if (msg.includes('resource-exhausted') || msg.includes('Quota')) {
+      markQuotaExhausted();
       throw new Error(
         'Quota exceeded: Daily free Firestore write limit reached. It resets tomorrow; meanwhile use YouTube or Google Drive links for uploads.'
       );
@@ -164,6 +170,7 @@ export async function uploadFileToFirestoreCloud(
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
           if (msg.includes('resource-exhausted') || msg.includes('Quota')) {
+            markQuotaExhausted();
             throw new Error(
               'Quota exceeded: Daily free Firestore write limit reached. It resets tomorrow; meanwhile use YouTube or Google Drive links.'
             );

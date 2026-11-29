@@ -13,6 +13,7 @@ export function SubjectSelectView() {
     selectedClass,
     selectedSubjectId,
     setSelectedSubjectId,
+    setSelectedChapterId,
     subjects,
     chapters,
     materials,
@@ -51,6 +52,7 @@ export function SubjectSelectView() {
 
   const handleOpenSubject = (subjectId: string) => {
     setSelectedSubjectId(subjectId);
+    setSelectedChapterId('');
     setRoute('explore');
   };
 

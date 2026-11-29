@@ -64,7 +64,8 @@
         "verificationStatus": { "type": "string", "enum": ["verified", "owner_verification_needed"] },
         "order": { "type": "integer" },
         "isPublic": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "curriculumId", "academicYear", "classNumber", "name", "verificationStatus", "order", "isPublic", "createdAt"]
     },
@@ -87,7 +88,8 @@
         "verificationStatus": { "type": "string", "enum": ["verified", "owner_verification_needed"] },
         "summary": { "type": "string", "maxLength": 2000 },
         "isPublic": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "curriculumId", "academicYear", "classNumber", "subjectId", "chapterNumber", "name", "order", "verificationStatus", "isPublic", "createdAt"]
     },

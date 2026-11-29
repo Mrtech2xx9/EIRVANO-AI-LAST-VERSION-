@@ -47,6 +47,8 @@ import {
   deleteMaterialRecord,
   deleteSubjectRecord,
   deleteTestRecord,
+  getPendingSyncQueue,
+  isItemPendingSync,
   makeSafeId,
   moveChapterContent,
   renumberChaptersSequentially,
@@ -58,6 +60,7 @@ import {
   saveSiteSettingsRecord,
   saveSubjectRecord,
   saveTestWithQuestions,
+  syncPendingQueueToFirestore,
   toggleMaterialPublish,
   toggleTestPublish,
   updateCurriculumEdition,
@@ -257,9 +260,43 @@ export function OwnerPanelView() {
   const [pendingItems, setPendingItems] = useState<PendingUploadItem[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => getPendingSyncQueue().length);
+  const [syncingCloud, setSyncingCloud] = useState(false);
+
   useEffect(() => {
     setDriveConnected(hasDriveAuthorization());
+    const updatePending = () => {
+      setPendingSyncCount(getPendingSyncQueue().length);
+    };
+    updatePending();
+    window.addEventListener('eirvano_local_data_changed', updatePending);
+    // Attempt automatic sync on load
+    void syncPendingQueueToFirestore().then((res) => {
+      if (res.syncedCount > 0) {
+        setSyncMessage(`Auto-synced ${res.syncedCount} pending item(s) to Firebase Cloud!`);
+      }
+    });
+    return () => window.removeEventListener('eirvano_local_data_changed', updatePending);
   }, []);
+
+  const handleTriggerCloudSync = async () => {
+    setSyncingCloud(true);
+    try {
+      const res = await syncPendingQueueToFirestore();
+      if (res.message) {
+        setSyncMessage(res.message);
+      } else if (res.syncedCount > 0) {
+        setSyncMessage(`Successfully synced ${res.syncedCount} item(s) to Firebase Cloud!`);
+      } else {
+        setSyncMessage('All items are synced with Firebase Cloud.');
+      }
+      setPendingSyncCount(res.remainingCount);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Cloud sync failed.');
+    } finally {
+      setSyncingCloud(false);
+    }
+  };
 
   const handleConnectGoogleDrive = async () => {
     setAuthorizingDrive(true);
@@ -433,9 +470,9 @@ export function OwnerPanelView() {
     const existingSubChaps = chapters.filter((c) => c.subjectId === subjectId);
     const currentMaxOrder = existingSubChaps.reduce((m, c) => Math.max(m, c.order || 0), 0);
     const newChapter: Chapter = {
-      id: makeSafeId(`${subjectId}_ch${plan.chapterNumber}_${Date.now()}_${idx}`),
+      id: makeSafeId(`${subjectId}_ch${plan.chapterNumber}`),
       curriculumId,
-      academicYear: targetYear,
+      academicYear: targetYear || '2025-26',
       classNumber,
       subjectId,
       chapterNumber: plan.chapterNumber,
@@ -1182,17 +1219,33 @@ export function OwnerPanelView() {
       setBulkLinkPreview([]);
       setLinkDescription('');
       setLinkThumbUrl('');
-      setSyncMessage(
-        bulkChapterAssignMode === 'sequential_chapters'
-          ? `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} into sequential Chapters (1 → 2 → 3...) as ${
-              publishNow ? 'Published' : 'Draft'
-            }.`
-          : `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} as ${
-              publishNow ? 'Published' : 'Draft'
-            }.`
-      );
+      const queueLen = getPendingSyncQueue().length;
+      if (queueLen > 0) {
+        setSyncMessage(
+          `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'}! Saved locally and queued for automatic cloud sync.`
+        );
+      } else {
+        setSyncMessage(
+          bulkChapterAssignMode === 'sequential_chapters'
+            ? `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} into sequential Chapters (1 → 2 → 3...) as ${
+                publishNow ? 'Published' : 'Draft'
+              }.`
+            : `Added ${count} ${forceVideo ? 'video(s)' : 'PDF / document(s)'} as ${
+                publishNow ? 'Published' : 'Draft'
+              }.`
+        );
+      }
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Bulk link import failed.');
+      let msg = err instanceof Error ? err.message : 'Bulk link import failed.';
+      try {
+        if (msg.startsWith('{') && msg.includes('"error"')) {
+          const parsed = JSON.parse(msg);
+          msg = parsed.error || msg;
+        }
+      } catch {
+        // keep msg
+      }
+      setUploadError(msg);
     } finally {
       setSavingBulkLinks(false);
     }
@@ -1876,6 +1929,11 @@ export function OwnerPanelView() {
                               YouTube
                             </span>
                           )}
+                          {isItemPendingSync(m.id) && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-medium">
+                              ⚡ Pending Cloud Sync
+                            </span>
+                          )}
                         </div>
                       </div>
                       <span
@@ -1981,6 +2039,13 @@ export function OwnerPanelView() {
                           >
                             {m.status === 'published' ? 'Published' : 'Draft'}
                           </span>
+                          {isItemPendingSync(m.id) && (
+                            <div className="mt-1">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-medium">
+                                ⚡ Pending Cloud Sync
+                              </span>
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                           <button
@@ -4660,33 +4725,62 @@ export function OwnerPanelView() {
                       </div>
                     )}
 
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={savingBulkLinks || bulkLinkPreview.length === 0}
-                        onClick={() => void handleSaveBulkLinks(false, true)}
-                        className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer disabled:opacity-40"
-                      >
-                        {savingBulkLinks ? 'Saving...' : `Save All Drafts (${bulkLinkPreview.length})`}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={savingBulkLinks || bulkLinkPreview.length === 0}
-                        onClick={() => void handleSaveBulkLinks(true, true)}
-                        className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer disabled:opacity-40"
-                      >
-                        <ListPlus className="w-3.5 h-3.5" />
-                        {savingBulkLinks ? 'Publishing...' : `Publish All ${bulkLinkPreview.length} Videos`}
-                      </button>
-                    </div>
+                    {bulkLinkPreview.length > 0 && (
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={savingBulkLinks}
+                          onClick={() => void handleSaveBulkLinks(false, true)}
+                          className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer disabled:opacity-40"
+                        >
+                          {savingBulkLinks ? 'Saving...' : `Save All Drafts (${bulkLinkPreview.length})`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingBulkLinks}
+                          onClick={() => void handleSaveBulkLinks(true, true)}
+                          className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer disabled:opacity-40"
+                        >
+                          <ListPlus className="w-3.5 h-3.5" />
+                          {savingBulkLinks ? 'Publishing...' : `Publish All ${bulkLinkPreview.length} Videos`}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
             )}
 
             {uploadError && (
-              <div className="p-3 rounded-lg border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-200">
-                {uploadError}
+              <div className="p-3 rounded-lg border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-200 flex items-start justify-between gap-2">
+                <span>{uploadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setUploadError(null)}
+                  className="text-rose-500 hover:text-rose-400 p-0.5 cursor-pointer shrink-0"
+                  aria-label="Dismiss error"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {pendingSyncCount > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border border-sky-400/40 bg-sky-500/10 text-sky-200">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <HardDrive className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span>
+                    <strong>{pendingSyncCount} item(s)</strong> saved locally. Automatically syncs with Firebase Cloud.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleTriggerCloudSync()}
+                  disabled={syncingCloud}
+                  className="btn-3d px-3 py-1.5 text-xs font-medium rounded-lg bg-sky-500 hover:bg-sky-400 text-white cursor-pointer disabled:opacity-50"
+                >
+                  {syncingCloud ? 'Syncing...' : '⚡ Sync to Cloud Now'}
+                </button>
               </div>
             )}
           </div>
@@ -5014,33 +5108,62 @@ export function OwnerPanelView() {
                       </div>
                     )}
 
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={savingBulkLinks || bulkLinkPreview.length === 0}
-                        onClick={() => void handleSaveBulkLinks(false, false)}
-                        className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer disabled:opacity-40"
-                      >
-                        {savingBulkLinks ? 'Saving...' : `Save All Drafts (${bulkLinkPreview.length})`}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={savingBulkLinks || bulkLinkPreview.length === 0}
-                        onClick={() => void handleSaveBulkLinks(true, false)}
-                        className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer disabled:opacity-40"
-                      >
-                        <ListPlus className="w-3.5 h-3.5" />
-                        {savingBulkLinks ? 'Publishing...' : `Publish All ${bulkLinkPreview.length} Materials`}
-                      </button>
-                    </div>
+                    {bulkLinkPreview.length > 0 && (
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={savingBulkLinks}
+                          onClick={() => void handleSaveBulkLinks(false, false)}
+                          className="btn-3d flex-1 sm:flex-none px-4 min-h-[44px] text-xs font-medium rounded-xl border border-slate-300 dark:border-[#4F8CFF]/35 bg-white/70 dark:bg-[#171D30] cursor-pointer disabled:opacity-40"
+                        >
+                          {savingBulkLinks ? 'Saving...' : `Save All Drafts (${bulkLinkPreview.length})`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingBulkLinks}
+                          onClick={() => void handleSaveBulkLinks(true, false)}
+                          className="btn-3d btn-gradient-primary flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] text-xs rounded-xl cursor-pointer disabled:opacity-40"
+                        >
+                          <ListPlus className="w-3.5 h-3.5" />
+                          {savingBulkLinks ? 'Publishing...' : `Publish All ${bulkLinkPreview.length} Materials`}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
             )}
 
             {uploadError && (
-              <div className="p-3 rounded-lg border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-200">
-                {uploadError}
+              <div className="p-3 rounded-lg border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-700 dark:text-rose-200 flex items-start justify-between gap-2">
+                <span>{uploadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setUploadError(null)}
+                  className="text-rose-500 hover:text-rose-400 p-0.5 cursor-pointer shrink-0"
+                  aria-label="Dismiss error"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {pendingSyncCount > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border border-sky-400/40 bg-sky-500/10 text-sky-200">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <HardDrive className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span>
+                    <strong>{pendingSyncCount} item(s)</strong> saved locally. Automatically syncs with Firebase Cloud.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleTriggerCloudSync()}
+                  disabled={syncingCloud}
+                  className="btn-3d px-3 py-1.5 text-xs font-medium rounded-lg bg-sky-500 hover:bg-sky-400 text-white cursor-pointer disabled:opacity-50"
+                >
+                  {syncingCloud ? 'Syncing...' : '⚡ Sync to Cloud Now'}
+                </button>
               </div>
             )}
           </div>
