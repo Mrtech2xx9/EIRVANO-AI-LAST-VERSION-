@@ -11,6 +11,7 @@ import { HomeIntroView } from './components/HomeIntroView';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { GlobalFloatingAiButton } from './components/GlobalFloatingAiButton';
 import { CustomAiModal } from './components/CustomAiModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 const ClassSelectView = lazy(() =>
   import('./components/ClassSelectView').then((m) => ({ default: m.ClassSelectView }))
@@ -237,6 +238,7 @@ function AppShell() {
       <AiAssistantDrawer />
       <GlobalFloatingAiButton />
       <CustomAiModal />
+      <OfflineIndicator />
     </div>
   );
 }

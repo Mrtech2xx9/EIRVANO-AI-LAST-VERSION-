@@ -12,6 +12,7 @@ import {
 import { AppRoute, useApp } from '../context/AppContext';
 import { t } from '../data/translations';
 import { CloudMediaImg } from './CloudMediaImg';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavbarProps {
   onOpenSearch: () => void;
@@ -143,6 +144,10 @@ export function Navbar({ onOpenSearch }: NavbarProps) {
             </button>
           </div>
 
+          <div className="hidden md:flex">
+            <PWAInstallButton compact />
+          </div>
+
           <button
             type="button"
             onClick={toggleTheme}
@@ -251,6 +256,8 @@ export function Navbar({ onOpenSearch }: NavbarProps) {
                 <Sparkles className="w-3.5 h-3.5 text-[#45C8FF]" />
                 <span>MR TECH AI</span>
               </button>
+
+              <PWAInstallButton />
 
               {user && (
                 <button
