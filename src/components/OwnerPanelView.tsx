@@ -45,6 +45,7 @@ import {
   deleteChapterRecord,
   deleteChapterWithAttachedContent,
   deleteMaterialRecord,
+  deleteMaterialsBulk,
   deleteSubjectRecord,
   deleteTestRecord,
   getPendingSyncQueue,
@@ -168,7 +169,9 @@ export function OwnerPanelView() {
     aiStatus,
     refreshAiStatus,
     syncSeedToCloud,
+    activeVideoMaterial,
     setActiveVideoMaterial,
+    activePdfMaterial,
     setActivePdfMaterial,
     setRoute,
   } = useApp();
@@ -375,9 +378,13 @@ export function OwnerPanelView() {
   const [savingBulkLinks, setSavingBulkLinks] = useState(false);
   const [savingBulkPending, setSavingBulkPending] = useState(false);
 
-  // Material Edit Modal / Filter
+  // Material Edit Modal / Filter & Delete state
   const [editingMaterial, setEditingMaterial] = useState<Material | null>(null);
   const [replacingFile, setReplacingFile] = useState(false);
+  const [deletingMaterialId, setDeletingMaterialId] = useState<string | null>(null);
+  const [selectedMaterialIds, setSelectedMaterialIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeletingMaterials, setBulkDeletingMaterials] = useState(false);
   const [contentFilterStatus, setContentFilterStatus] = useState<'all' | PublishStatus>('all');
   const [contentFilterType, setContentFilterType] = useState<'all' | MaterialType>('all');
   const [contentSearch, setContentSearch] = useState('');
@@ -1832,8 +1839,92 @@ export function OwnerPanelView() {
     );
   };
 
+  const parseReadableError = (err: unknown, fallback: string): string => {
+    let msg = err instanceof Error ? err.message : fallback;
+    try {
+      if (msg.startsWith('{') && msg.includes('"error"')) {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed.error) msg = parsed.error;
+      }
+    } catch {
+      // keep raw msg
+    }
+    return msg || fallback;
+  };
+
+  const handleDeleteMaterial = async (m: Material) => {
+    setDeletingMaterialId(m.id);
+    setUploadError(null);
+    setActionError(null);
+    try {
+      await deleteMaterialRecord(m);
+      setSelectedMaterialIds((prev) => prev.filter((id) => id !== m.id));
+      if (editingMaterial?.id === m.id) setEditingMaterial(null);
+      if (activePdfMaterial?.id === m.id) setActivePdfMaterial(null);
+      if (activeVideoMaterial?.id === m.id) setActiveVideoMaterial(null);
+      setSyncMessage(`Deleted "${m.title}".`);
+    } catch (err) {
+      const msg = parseReadableError(err, `Could not delete "${m.title}".`);
+      setUploadError(msg);
+      setActionError(msg);
+    } finally {
+      setDeletingMaterialId(null);
+    }
+  };
+
+  const handleBulkDeleteSelectedMaterials = async (list: Material[]) => {
+    const targets = list.filter((m) => selectedMaterialIds.includes(m.id));
+    if (targets.length === 0) return;
+    setBulkDeletingMaterials(true);
+    setUploadError(null);
+    setActionError(null);
+    try {
+      const res = await deleteMaterialsBulk(targets);
+      const deletedSet = new Set(targets.map((t) => t.id));
+      setSelectedMaterialIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+      setConfirmBulkDelete(false);
+      if (editingMaterial && deletedSet.has(editingMaterial.id)) setEditingMaterial(null);
+      if (activePdfMaterial && deletedSet.has(activePdfMaterial.id)) setActivePdfMaterial(null);
+      if (activeVideoMaterial && deletedSet.has(activeVideoMaterial.id)) setActiveVideoMaterial(null);
+      if (res.deletedCount > 0) {
+        setSyncMessage(`Deleted ${res.deletedCount} item(s).`);
+      }
+      if (res.errors.length > 0) {
+        const msg = parseReadableError(new Error(res.errors[0]), 'Some items could not be deleted.');
+        setUploadError(msg);
+        setActionError(msg);
+      }
+    } catch (err) {
+      const msg = parseReadableError(err, 'Bulk delete failed.');
+      setUploadError(msg);
+      setActionError(msg);
+    } finally {
+      setBulkDeletingMaterials(false);
+    }
+  };
+
+  const handleToggleMaterialPublishSafe = async (m: Material) => {
+    setUploadError(null);
+    setActionError(null);
+    try {
+      await toggleMaterialPublish(m);
+      setSyncMessage(
+        m.status === 'published' ? `Unpublished "${m.title}".` : `Published "${m.title}".`
+      );
+    } catch (err) {
+      const msg = parseReadableError(err, `Could not update "${m.title}".`);
+      setUploadError(msg);
+      setActionError(msg);
+    }
+  };
+
   // Reusable Material List + Search/Filter + Edit Modal
-  const renderMaterialManager = (list: Material[], showTypeFilter: boolean, emptyText: string) => (
+  const renderMaterialManager = (list: Material[], showTypeFilter: boolean, emptyText: string) => {
+    const listIds = list.map((m) => m.id);
+    const selectedInListCount = listIds.filter((id) => selectedMaterialIds.includes(id)).length;
+    const allInListSelected = list.length > 0 && selectedInListCount === list.length;
+
+    return (
     <div className="space-y-4">
       <div className="glass-card rounded-xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
         <input
@@ -1872,6 +1963,76 @@ export function OwnerPanelView() {
           ))}
         </div>
       </div>
+
+      {syncMessage && (
+        <div className="p-3 rounded-xl border border-emerald-200 dark:border-[#45C8FF]/40 bg-emerald-50 dark:bg-[#45C8FF]/10 text-xs text-emerald-900 dark:text-[#45C8FF] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{syncMessage}</span>
+          </div>
+          <button type="button" onClick={() => setSyncMessage(null)} className="underline shrink-0 cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {list.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-[#A0A8BC] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allInListSelected}
+              onChange={(e) => {
+                setConfirmBulkDelete(false);
+                if (e.target.checked) {
+                  setSelectedMaterialIds((prev) => Array.from(new Set([...prev, ...listIds])));
+                } else {
+                  const idSet = new Set(listIds);
+                  setSelectedMaterialIds((prev) => prev.filter((id) => !idSet.has(id)));
+                }
+              }}
+            />
+            <span>
+              Select All ({list.length})
+              {selectedInListCount > 0 ? ` · ${selectedInListCount} selected` : ''}
+            </span>
+          </label>
+
+          {selectedInListCount > 0 && (
+            <div className="flex items-center gap-2">
+              {confirmBulkDelete ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={bulkDeletingMaterials}
+                    onClick={() => void handleBulkDeleteSelectedMaterials(list)}
+                    className="px-3 min-h-[34px] text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer disabled:opacity-50"
+                  >
+                    {bulkDeletingMaterials ? 'Deleting...' : `Confirm Delete (${selectedInListCount})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkDeletingMaterials}
+                    onClick={() => setConfirmBulkDelete(false)}
+                    className="px-2.5 min-h-[34px] text-xs rounded-lg border border-slate-300 dark:border-[#4F8CFF]/30 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="inline-flex items-center gap-1.5 px-3 min-h-[34px] text-xs font-medium rounded-lg border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/50 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete Selected ({selectedInListCount})
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {editingMaterial && (
         <div className="glass-card rounded-2xl p-4 sm:p-5 space-y-4 ring-1 ring-[#45C8FF]/50">
@@ -1967,34 +2128,50 @@ export function OwnerPanelView() {
               {list.map((m) => {
                 const sub = subjectMap.get(m.subjectId);
                 const ch = chapterMap.get(m.chapterId);
+                const isSelected = selectedMaterialIds.includes(m.id);
+                const isDeleting = deletingMaterialId === m.id;
                 return (
                   <div key={m.id} className="p-3.5 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-slate-900 dark:text-[#F5F7FF] line-clamp-2">
-                          {m.title}
-                        </div>
-                        <div className="text-xs text-slate-500 dark:text-[#A0A8BC] tabular-nums mt-0.5 flex flex-wrap items-center gap-1.5">
-                          <span>{m.curriculumId === 'kerala_scert' ? 'SCERT' : 'CBSE'} · Class {m.classNumber}</span>
-                          {sub ? <span>· {sub.name}</span> : null}
-                          {ch ? <span>· Ch {ch.chapterNumber}</span> : null}
-                          <span>· {MATERIAL_TYPE_LABELS[m.materialType].en}</span>
-                          {m.sourceType === 'google_drive' && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 text-[10px] font-medium">
-                              <HardDrive className="w-2.5 h-2.5" />
-                              Drive {m.fileSizeBytes ? formatBytes(m.fileSizeBytes) : '1GB Cloud'}
-                            </span>
-                          )}
-                          {m.sourceType === 'youtube' && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30 text-[10px] font-medium">
-                              YouTube
-                            </span>
-                          )}
-                          {isItemPendingSync(m.id) && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-medium">
-                              ⚡ Pending Cloud Sync
-                            </span>
-                          )}
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={(e) => {
+                            setConfirmBulkDelete(false);
+                            setSelectedMaterialIds((prev) =>
+                              e.target.checked ? [...prev, m.id] : prev.filter((id) => id !== m.id)
+                            );
+                          }}
+                          className="mt-1 shrink-0"
+                          aria-label={`Select ${m.title}`}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-slate-900 dark:text-[#F5F7FF] line-clamp-2">
+                            {m.title}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-[#A0A8BC] tabular-nums mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span>{m.curriculumId === 'kerala_scert' ? 'SCERT' : 'CBSE'} · Class {m.classNumber}</span>
+                            {sub ? <span>· {sub.name}</span> : null}
+                            {ch ? <span>· Ch {ch.chapterNumber}</span> : null}
+                            <span>· {MATERIAL_TYPE_LABELS[m.materialType].en}</span>
+                            {m.sourceType === 'google_drive' && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 text-[10px] font-medium">
+                                <HardDrive className="w-2.5 h-2.5" />
+                                Drive {m.fileSizeBytes ? formatBytes(m.fileSizeBytes) : '1GB Cloud'}
+                              </span>
+                            )}
+                            {m.sourceType === 'youtube' && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30 text-[10px] font-medium">
+                                YouTube
+                              </span>
+                            )}
+                            {isItemPendingSync(m.id) && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-medium">
+                                ⚡ Pending Cloud Sync
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                       <span
@@ -2034,18 +2211,19 @@ export function OwnerPanelView() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void toggleMaterialPublish(m)}
+                        onClick={() => void handleToggleMaterialPublishSafe(m)}
                         className="flex-1 min-h-[40px] px-3 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#4F8CFF]/25 hover:border-[#45C8FF] cursor-pointer"
                       >
                         {m.status === 'published' ? 'Unpublish' : 'Publish'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => void deleteMaterialRecord(m)}
+                        disabled={isDeleting || bulkDeletingMaterials}
+                        onClick={() => void handleDeleteMaterial(m)}
                         title="Delete"
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-rose-200 dark:border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-rose-200 dark:border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-50"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        {isDeleting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                       </button>
                     </div>
                   </div>
@@ -2057,6 +2235,22 @@ export function OwnerPanelView() {
               <table className="w-full text-sm">
                 <thead className="border-b border-slate-200 dark:border-[#4F8CFF]/20 text-xs text-slate-500 dark:text-[#A0A8BC]">
                   <tr>
+                    <th className="w-10 px-4 py-3 text-left">
+                      <input
+                        type="checkbox"
+                        checked={allInListSelected}
+                        onChange={(e) => {
+                          setConfirmBulkDelete(false);
+                          if (e.target.checked) {
+                            setSelectedMaterialIds((prev) => Array.from(new Set([...prev, ...listIds])));
+                          } else {
+                            const idSet = new Set(listIds);
+                            setSelectedMaterialIds((prev) => prev.filter((id) => !idSet.has(id)));
+                          }
+                        }}
+                        aria-label="Select all materials"
+                      />
+                    </th>
                     <th className="text-left px-4 py-3 font-medium">Title</th>
                     <th className="text-left px-4 py-3 font-medium">Curriculum · Class · Chapter</th>
                     <th className="text-left px-4 py-3 font-medium">Type</th>
@@ -2068,8 +2262,23 @@ export function OwnerPanelView() {
                   {list.map((m) => {
                     const sub = subjectMap.get(m.subjectId);
                     const ch = chapterMap.get(m.chapterId);
+                    const isSelected = selectedMaterialIds.includes(m.id);
+                    const isDeleting = deletingMaterialId === m.id;
                     return (
                       <tr key={m.id}>
+                        <td className="px-4 py-3">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={(e) => {
+                              setConfirmBulkDelete(false);
+                              setSelectedMaterialIds((prev) =>
+                                e.target.checked ? [...prev, m.id] : prev.filter((id) => id !== m.id)
+                              );
+                            }}
+                            aria-label={`Select ${m.title}`}
+                          />
+                        </td>
                         <td className="px-4 py-3 font-medium text-slate-900 dark:text-[#F5F7FF]">{m.title}</td>
                         <td className="px-4 py-3 text-xs text-slate-500 dark:text-[#A0A8BC] tabular-nums">
                           {m.curriculumId === 'kerala_scert' ? 'SCERT' : 'CBSE'} · Class {m.classNumber}
@@ -2135,18 +2344,19 @@ export function OwnerPanelView() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void toggleMaterialPublish(m)}
+                            onClick={() => void handleToggleMaterialPublishSafe(m)}
                             className="px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#4F8CFF]/25 hover:border-[#45C8FF] cursor-pointer"
                           >
                             {m.status === 'published' ? 'Unpublish' : 'Publish'}
                           </button>
                           <button
                             type="button"
-                            onClick={() => void deleteMaterialRecord(m)}
+                            disabled={isDeleting || bulkDeletingMaterials}
+                            onClick={() => void handleDeleteMaterial(m)}
                             title="Delete"
-                            className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                            className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-50"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            {isDeleting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                           </button>
                         </td>
                       </tr>
@@ -2159,7 +2369,8 @@ export function OwnerPanelView() {
         )}
       </div>
     </div>
-  );
+    );
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-6">

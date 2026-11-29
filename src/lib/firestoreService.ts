@@ -66,6 +66,9 @@ const LOCAL_MATERIALS_KEY = 'eirvano_local_materials';
 const LOCAL_CHAPTERS_KEY = 'eirvano_local_chapters';
 const LOCAL_SUBJECTS_KEY = 'eirvano_local_subjects';
 const PENDING_SYNC_QUEUE_KEY = 'eirvano_pending_cloud_sync_queue';
+const DELETED_ENTITIES_KEY = 'eirvano_deleted_entities_v1';
+
+export type EntityCategory = 'material' | 'chapter' | 'subject';
 
 export interface PendingSyncItem {
   id: string;
@@ -73,6 +76,55 @@ export interface PendingSyncItem {
   action: 'save' | 'delete';
   data?: Record<string, unknown>;
   timestamp: number;
+}
+
+function readDeletedEntitiesMap(): Record<EntityCategory, string[]> {
+  const empty: Record<EntityCategory, string[]> = { material: [], chapter: [], subject: [] };
+  try {
+    if (typeof window === 'undefined') return empty;
+    const raw = window.localStorage.getItem(DELETED_ENTITIES_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<Record<EntityCategory, string[]>>;
+    return {
+      material: Array.isArray(parsed.material) ? parsed.material : [],
+      chapter: Array.isArray(parsed.chapter) ? parsed.chapter : [],
+      subject: Array.isArray(parsed.subject) ? parsed.subject : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function getDeletedEntityIds(type: EntityCategory): Set<string> {
+  return new Set(readDeletedEntitiesMap()[type]);
+}
+
+export function markEntityDeleted(type: EntityCategory, id: string): void {
+  try {
+    if (typeof window === 'undefined' || !id) return;
+    const map = readDeletedEntitiesMap();
+    if (!map[type].includes(id)) {
+      map[type].push(id);
+      window.localStorage.setItem(DELETED_ENTITIES_KEY, JSON.stringify(map));
+    }
+    notifyLocalDataChanged(type === 'material' ? 'materials' : type === 'chapter' ? 'chapters' : 'subjects');
+  } catch {
+    // ignore
+  }
+}
+
+export function unmarkEntityDeleted(type: EntityCategory, id: string): void {
+  try {
+    if (typeof window === 'undefined' || !id) return;
+    const map = readDeletedEntitiesMap();
+    if (map[type].includes(id)) {
+      map[type] = map[type].filter((item) => item !== id);
+      window.localStorage.setItem(DELETED_ENTITIES_KEY, JSON.stringify(map));
+      notifyLocalDataChanged(type === 'material' ? 'materials' : type === 'chapter' ? 'chapters' : 'subjects');
+    }
+  } catch {
+    // ignore
+  }
 }
 
 export function notifyLocalDataChanged(type: 'materials' | 'chapters' | 'subjects' | 'all' = 'all'): void {
@@ -639,9 +691,10 @@ export function subscribePublicCollection<T extends { id: string }>(
       const local = getLocalSubjects() as unknown as T[];
       local.forEach((s) => map.set(s.id, s));
       const queue = getPendingSyncQueue();
-      const deletedIds = new Set(
-        queue.filter((q) => q.entityType === 'subject' && q.action === 'delete').map((q) => q.id)
-      );
+      const deletedIds = getDeletedEntityIds('subject');
+      queue
+        .filter((q) => q.entityType === 'subject' && q.action === 'delete')
+        .forEach((q) => deletedIds.add(q.id));
       deletedIds.forEach((id) => map.delete(id));
       onData(Array.from(map.values()));
       return;
@@ -712,9 +765,10 @@ export function subscribeMaterials(
     local.forEach((m) => map.set(m.id, m));
 
     const queue = getPendingSyncQueue();
-    const deletedIds = new Set(
-      queue.filter((q) => q.entityType === 'material' && q.action === 'delete').map((q) => q.id)
-    );
+    const deletedIds = getDeletedEntityIds('material');
+    queue
+      .filter((q) => q.entityType === 'material' && q.action === 'delete')
+      .forEach((q) => deletedIds.add(q.id));
     deletedIds.forEach((id) => map.delete(id));
 
     let list = Array.from(map.values());
@@ -815,9 +869,10 @@ export function subscribeChapters(
     local.forEach((c) => map.set(c.id, c));
 
     const queue = getPendingSyncQueue();
-    const deletedIds = new Set(
-      queue.filter((q) => q.entityType === 'chapter' && q.action === 'delete').map((q) => q.id)
-    );
+    const deletedIds = getDeletedEntityIds('chapter');
+    queue
+      .filter((q) => q.entityType === 'chapter' && q.action === 'delete')
+      .forEach((q) => deletedIds.add(q.id));
     deletedIds.forEach((id) => map.delete(id));
 
     let list = Array.from(map.values());
@@ -1013,13 +1068,18 @@ export function subscribeTestAttempts(
 }
 
 export async function logUploadAction(entry: Omit<UploadHistoryLog, 'id' | 'createdAt'>): Promise<void> {
-  if (isQuotaExhausted()) return;
+  if (isQuotaExhausted() || !auth.currentUser) return;
   const id = makeSafeId('log');
   try {
     await setDoc(doc(db, 'uploadHistory', id), {
       ...entry,
+      ownerId: auth.currentUser.uid,
       id,
-      title: entry.title.slice(0, 200),
+      materialId: String(entry.materialId || '').slice(0, 120),
+      title: String(entry.title || 'Untitled').slice(0, 200),
+      materialType: String(entry.materialType || 'pdf_note').slice(0, 40),
+      fileSizeBytes: Math.min(1073741824, Math.max(0, Math.round(Number(entry.fileSizeBytes) || 0))),
+      status: String(entry.status || 'deleted').slice(0, 32),
       createdAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1045,7 +1105,8 @@ export async function saveMaterial(
     updatedAt: nowIso,
   };
 
-  // 1. ALWAYS persist to local storage immediately
+  // 1. ALWAYS persist to local storage immediately & unmark deleted
+  unmarkEntityDeleted('material', material.id);
   upsertLocalMaterial(materialObj);
 
   // 2. If quota is currently exhausted, queue for automatic sync upon reset and return
@@ -1173,6 +1234,7 @@ export async function toggleMaterialPublish(material: Material): Promise<void> {
 }
 
 export async function deleteMaterialRecord(material: Material): Promise<void> {
+  markEntityDeleted('material', material.id);
   removeLocalMaterial(material.id);
 
   if (isQuotaExhausted()) {
@@ -1188,26 +1250,34 @@ export async function deleteMaterialRecord(material: Material): Promise<void> {
   try {
     await deleteDoc(doc(db, 'materials', material.id));
     removeFromPendingSyncQueue(material.id);
+
     const cloudFileId =
       extractCloudFileId(material.fileUrl) ||
       (material.storageFileId?.startsWith('cf_') ? material.storageFileId : null);
     if (cloudFileId) {
       await deleteCloudFileRecord(cloudFileId).catch(() => {});
     } else if (material.storageFileId && auth.currentUser) {
-      const token = await auth.currentUser.getIdToken();
-      await fetch(`/api/storage/files/${encodeURIComponent(material.storageFileId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => {});
+      try {
+        const token = await auth.currentUser.getIdToken();
+        await fetch(`/api/storage/files/${encodeURIComponent(material.storageFileId)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => {});
+      } catch {
+        // Non-blocking storage cleanup
+      }
     }
+
     await logUploadAction({
       ownerId: auth.currentUser?.uid || material.ownerId,
       action: 'delete',
       materialId: material.id,
       title: material.title,
       materialType: material.materialType,
-      fileSizeBytes: material.fileSizeBytes || 0,
+      fileSizeBytes: Math.max(0, Math.round(Number(material.fileSizeBytes) || 0)),
       status: 'deleted',
+    }).catch((logErr) => {
+      console.warn('Material deleted, but delete log skipped:', logErr);
     });
   } catch (error) {
     if (isQuotaExhaustedError(error)) {
@@ -1219,8 +1289,25 @@ export async function deleteMaterialRecord(material: Material): Promise<void> {
       });
       return;
     }
+    unmarkEntityDeleted('material', material.id);
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export async function deleteMaterialsBulk(
+  targets: Material[]
+): Promise<{ deletedCount: number; errors: string[] }> {
+  let deletedCount = 0;
+  const errors: string[] = [];
+  for (const mat of targets) {
+    try {
+      await deleteMaterialRecord(mat);
+      deletedCount += 1;
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : `Failed to delete "${mat.title}"`);
+    }
+  }
+  return { deletedCount, errors };
 }
 
 export async function saveSubjectRecord(subject: Omit<Subject, 'createdAt'>, isNew: boolean): Promise<void> {
@@ -1228,6 +1315,7 @@ export async function saveSubjectRecord(subject: Omit<Subject, 'createdAt'>, isN
     ...subject,
     createdAt: (subject as Subject).createdAt || new Date().toISOString(),
   };
+  unmarkEntityDeleted('subject', subject.id);
   upsertLocalSubject(subjectObj);
 
   if (isQuotaExhausted()) {
@@ -1280,11 +1368,18 @@ export async function saveSubjectRecord(subject: Omit<Subject, 'createdAt'>, isN
 }
 
 export async function deleteSubjectRecord(subjectId: string): Promise<void> {
+  markEntityDeleted('subject', subjectId);
   removeLocalSubject(subjectId);
   const chaps = getLocalChapters().filter((c) => c.subjectId === subjectId);
-  chaps.forEach((c) => removeLocalChapter(c.id));
+  chaps.forEach((c) => {
+    markEntityDeleted('chapter', c.id);
+    removeLocalChapter(c.id);
+  });
   const mats = getLocalMaterials().filter((m) => m.subjectId === subjectId);
-  mats.forEach((m) => removeLocalMaterial(m.id));
+  mats.forEach((m) => {
+    markEntityDeleted('material', m.id);
+    removeLocalMaterial(m.id);
+  });
 
   if (isQuotaExhausted()) {
     addToPendingSyncQueue({
@@ -1339,6 +1434,7 @@ export async function saveChapterRecord(chapter: Omit<Chapter, 'createdAt'>, isN
     ...chapter,
     createdAt: (chapter as Chapter).createdAt || new Date().toISOString(),
   };
+  unmarkEntityDeleted('chapter', chapter.id);
   upsertLocalChapter(chapterObj);
 
   if (isQuotaExhausted()) {
@@ -1414,6 +1510,7 @@ export async function bulkSaveChapters(
       ...ch,
       createdAt: (ch as Chapter).createdAt || nowIso,
     };
+    unmarkEntityDeleted('chapter', ch.id);
     upsertLocalChapter(chapterObj);
   }
 
@@ -1597,10 +1694,14 @@ export async function deleteChapterWithAttachedContent(
   chapterId: string,
   deleteContent: boolean
 ): Promise<{ deletedMaterials: number; deletedTests: number }> {
+  markEntityDeleted('chapter', chapterId);
   removeLocalChapter(chapterId);
   if (deleteContent) {
     const localMats = getLocalMaterials().filter((m) => m.chapterId === chapterId);
-    localMats.forEach((m) => removeLocalMaterial(m.id));
+    localMats.forEach((m) => {
+      markEntityDeleted('material', m.id);
+      removeLocalMaterial(m.id);
+    });
   }
 
   if (isQuotaExhausted()) {
@@ -1675,6 +1776,7 @@ export async function reorderChapters(orderedChapters: Chapter[]): Promise<void>
 }
 
 export async function deleteChapterRecord(chapterId: string): Promise<void> {
+  markEntityDeleted('chapter', chapterId);
   removeLocalChapter(chapterId);
   if (isQuotaExhausted()) {
     addToPendingSyncQueue({

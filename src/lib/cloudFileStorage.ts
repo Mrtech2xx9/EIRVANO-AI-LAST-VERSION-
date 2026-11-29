@@ -12,7 +12,7 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import { db, handleFirestoreError, isQuotaExhausted, markQuotaExhausted, OperationType } from './firebase';
+import { db, handleFirestoreError, isQuotaExhausted, isQuotaExhaustedError, markQuotaExhausted, OperationType } from './firebase';
 
 export const CLOUD_FILE_PREFIX = 'cloudfile://';
 export const MAX_DIRECT_CLOUD_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB safe ceiling for free-tier Firestore daily write units
@@ -302,7 +302,7 @@ export function useCloudFileUrl(rawUrl?: string | null): {
 }
 
 export async function deleteCloudFileRecord(fileId: string): Promise<void> {
-  if (!fileId) return;
+  if (!fileId || isQuotaExhausted()) return;
   try {
     const chunksSnap = await getDocs(collection(db, 'cloudFiles', fileId, 'chunks'));
     const refs = chunksSnap.docs.map((d) => d.ref);
@@ -316,6 +316,10 @@ export async function deleteCloudFileRecord(fileId: string): Promise<void> {
     await batch.commit();
     resolvedObjectUrlCache.delete(fileId);
   } catch (error) {
+    if (isQuotaExhaustedError(error)) {
+      markQuotaExhausted();
+      return;
+    }
     handleFirestoreError(error, OperationType.DELETE, `cloudFiles/${fileId}`);
   }
 }
